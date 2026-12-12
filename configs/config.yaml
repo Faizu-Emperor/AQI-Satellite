@@ -29,8 +29,8 @@ paths:
   export_manifest: export_manifest.csv
 
 dates:
-  start: "2023-01-01"
-  end: "2023-12-31"
+  start: "2025-12-01"
+  end: "2026-11-30"
 
 region:
   # Delhi-NCR bounding box (approx.) for station filtering / EE queries
@@ -90,7 +90,7 @@ satellite:
   s5p_qa_threshold: 0.75
   export_batch_size: 20
   export_sleep_sec: 2.0
-  day_stride: 4
+  day_stride: 7
   max_workers: 6
   max_retries: 5
   ee_task_batch_size: 15
