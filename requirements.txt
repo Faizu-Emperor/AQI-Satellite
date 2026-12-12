@@ -10,6 +10,7 @@ optuna>=3.4
 pytest>=7.4
 matplotlib>=3.8
 requests>=2.31
+tqdm>=4.66
 streamlit>=1.28
 plotly>=5.18
 folium>=0.15

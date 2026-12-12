@@ -5,6 +5,7 @@ import pandas as pd
 from aqi.labels.archive import (
     archive_file_url,
     archive_gz_to_hourly_frames,
+    concat_hourly_frames,
     filter_locations_for_archive,
     parse_archive_datetime,
 )
@@ -61,3 +62,27 @@ def test_archive_gz_to_hourly_frames_from_csv_text(tmp_path):
     assert "pm25" in frames
     assert len(frames["pm25"]) == 1
     assert frames["pm25"].iloc[0]["value"] == 42.5
+
+
+def test_concat_hourly_frames_mixed_tz_naive_and_aware():
+    naive = pd.DataFrame(
+        {
+            "timestamp_local": [pd.Timestamp("2023-01-01 10:00:00")],
+            "value": [1.0],
+            "date_local": [date(2023, 1, 1)],
+        }
+    )
+    aware = pd.DataFrame(
+        {
+            "timestamp_local": [pd.Timestamp("2023-01-01 12:00:00", tz="Asia/Kolkata")],
+            "value": [2.0],
+            "date_local": [date(2023, 1, 1)],
+        }
+    )
+    out = concat_hourly_frames([naive, aware])
+    assert len(out) == 2
+    assert out["timestamp_local"].iloc[0] == pd.Timestamp("2023-01-01 10:00:00")
+    assert out["timestamp_local"].iloc[1] == pd.Timestamp("2023-01-01 12:00:00")
+    for ts in out["timestamp_local"]:
+        assert pd.Timestamp(ts).tzinfo is None
+    assert out["timestamp_local"].is_monotonic_increasing

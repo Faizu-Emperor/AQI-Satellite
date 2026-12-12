@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import re
+import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import pandas as pd
 import requests
 
 from aqi.data.openaq_client import pick_sensor
+from aqi.labels.timestamps import normalize_hourly_timestamps, to_naive_local_timestamp
 
 ARCHIVE_BASE = "https://openaq-data-archive.s3.amazonaws.com/records/csv.gz"
 ARCHIVE_COLUMNS = [
@@ -29,12 +31,7 @@ PARAMETERS = {"pm25", "no2", "pm2.5"}
 
 
 def parse_archive_datetime(raw: str) -> pd.Timestamp:
-    """Use wall-clock time before timezone offset as local time."""
-    text = str(raw).strip()
-    text = re.sub(r"[+-]\d{2}:\d{2}$", "", text)
-    if text.endswith("Z"):
-        text = text[:-1]
-    return pd.to_datetime(text, utc=False)
+    return to_naive_local_timestamp(raw)
 
 
 def archive_file_url(location_id: int, day: date) -> str:
@@ -142,7 +139,8 @@ def archive_gz_to_hourly_frames(path: Path) -> dict[str, pd.DataFrame]:
     for param, rows in rows_by_param.items():
         if not rows:
             continue
-        frame = pd.DataFrame(rows).sort_values("timestamp_local").reset_index(drop=True)
+        frame = pd.DataFrame(rows)
+        frame = normalize_hourly_timestamps(frame).sort_values("timestamp_local").reset_index(drop=True)
         out[param] = frame
     return out
 
@@ -188,7 +186,10 @@ def fetch_archive_hourly(
 def concat_hourly_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
     if not frames:
         return pd.DataFrame(columns=["timestamp_local", "value", "date_local"])
-    out = pd.concat(frames, ignore_index=True)
+    parts = [normalize_hourly_timestamps(f) for f in frames if f is not None and not f.empty]
+    if not parts:
+        return pd.DataFrame(columns=["timestamp_local", "value", "date_local"])
+    out = pd.concat(parts, ignore_index=True)
     return out.sort_values("timestamp_local").reset_index(drop=True)
 
 
@@ -207,3 +208,23 @@ def missing_archive_dates(
 
 def date_list_inclusive(start: str, end: str) -> list[date]:
     return [d.date() for d in pd.date_range(start, end, freq="D")]
+
+
+def daily_location_cache_key(settings: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(settings, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def daily_location_cache_path(cache_dir: Path, location_id: int, settings: dict[str, Any]) -> Path:
+    suffix = daily_location_cache_key(settings)
+    return cache_dir / f"{location_id}_{suffix}.parquet"
+
+
+def load_daily_location_cache(path: Path) -> pd.DataFrame | None:
+    if not path.is_file():
+        return None
+    return pd.read_parquet(path)
+
+
+def save_daily_location_cache(path: Path, frame: pd.DataFrame) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frame.to_parquet(path, index=False)

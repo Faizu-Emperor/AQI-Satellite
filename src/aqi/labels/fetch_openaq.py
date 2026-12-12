@@ -8,15 +8,20 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from tqdm import tqdm
 
 from aqi.data.openaq_client import OpenAQClient, normalize_aliases, pick_sensor
 from aqi.labels.archive import (
     concat_hourly_frames,
+    daily_location_cache_path,
     date_list_inclusive,
     fetch_archive_hourly,
     filter_locations_for_archive,
+    load_daily_location_cache,
     missing_archive_dates,
+    save_daily_location_cache,
 )
+from aqi.labels.timestamps import to_naive_local_timestamp
 from aqi.labels.cleaning import (
     aggregate_daily,
     clean_hourly_values,
@@ -92,7 +97,7 @@ def _api_hours_for_dates(
         dt_from = (period.get("datetimeFrom") or {}).get("local") or (period.get("datetimeFrom") or {}).get("utc")
         if not dt_from:
             continue
-        ts = pd.to_datetime(str(dt_from).split("+")[0].replace("Z", ""), utc=False)
+        ts = to_naive_local_timestamp(dt_from)
         if ts.date() in day_set:
             filtered.append(rec)
     return filtered
@@ -107,6 +112,7 @@ def _print_fetch_stats(stats: dict[str, Any]) -> None:
         "archive_files_cached",
         "archive_files_404",
         "archive_files_error",
+        "locations_daily_cache_hit",
         "api_fallback_hour_rows",
         "hour_rows_raw",
         "hour_rows_dropped_cleaning",
@@ -148,6 +154,7 @@ def fetch_labels_openaq(
 
     cache_dir = Path(paths["labels_dir"]) / openaq_cfg.get("cache_subdir", "cache/openaq")
     archive_cache = Path(paths["labels_dir"]) / openaq_cfg.get("archive_cache_subdir", "cache/archive")
+    daily_cache_dir = Path(paths["labels_dir"]) / openaq_cfg.get("daily_cache_subdir", "cache/daily")
 
     client = OpenAQClient(
         api_key=api_key,
@@ -232,14 +239,41 @@ def fetch_labels_openaq(
         stats["archive_files_404"] = counters.get("not_found", 0)
         stats["archive_files_error"] = counters.get("error", 0)
 
+    daily_cache_settings = {
+        "datetime_from": datetime_from,
+        "datetime_to": datetime_to,
+        "source": source,
+        "min_hours": min_hours,
+        "flatline_run": flatline_run,
+        "drop_negative": drop_negative,
+        "drop_flagged": drop_flagged,
+        "pm25_max": pollutant_specs["pm25"]["max_value"],
+        "no2_max": pollutant_specs["no2"]["max_value"],
+    }
+
     stations: list[dict[str, Any]] = []
     daily_frames: list[pd.DataFrame] = []
+    stats["locations_daily_cache_hit"] = 0
 
-    for loc in locations:
+    for loc in tqdm(locations, desc="OpenAQ locations", unit="loc"):
         loc_id = int(loc["id"])
+        cache_path = daily_location_cache_path(daily_cache_dir, loc_id, daily_cache_settings)
+        if resume and cache_path.is_file():
+            cached = load_daily_location_cache(cache_path)
+            stats["locations_daily_cache_hit"] = int(stats["locations_daily_cache_hit"]) + 1
+            if cached is not None and not cached.empty:
+                try:
+                    stations.append(_station_row(loc))
+                except (TypeError, ValueError):
+                    pass
+                else:
+                    daily_frames.append(cached.sort_values("date"))
+            continue
+
         try:
             station = _station_row(loc)
         except (TypeError, ValueError):
+            save_daily_location_cache(cache_path, _empty_labels())
             continue
         sensors = sensors_by_loc.get(loc_id) or []
         station_daily: dict[str, pd.DataFrame] = {}
@@ -277,6 +311,7 @@ def fetch_labels_openaq(
             station_daily[pollutant] = daily
 
         if not station_daily:
+            save_daily_location_cache(cache_path, _empty_labels())
             continue
         stations.append(station)
 
@@ -294,9 +329,9 @@ def fetch_labels_openaq(
             merged["n_hours"] = merged["n_hours_pm25"]
         else:
             merged["n_hours"] = merged.get("n_hours_no2")
-        daily_frames.append(
-            merged[["station_id", "date", "pm25", "no2", "n_hours"]].sort_values("date")
-        )
+        labels_chunk = merged[["station_id", "date", "pm25", "no2", "n_hours"]].sort_values("date")
+        save_daily_location_cache(cache_path, labels_chunk)
+        daily_frames.append(labels_chunk)
 
     stations_df = (
         pd.DataFrame(stations).drop_duplicates(subset=["id"]).sort_values("id")

@@ -8,6 +8,8 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
+from aqi.labels.timestamps import normalize_hourly_timestamps, to_naive_local_timestamp
+
 
 def hourly_records_to_frame(
     records: Iterable[dict],
@@ -30,14 +32,13 @@ def hourly_records_to_frame(
             continue
         rows.append(
             {
-                "timestamp_local": pd.to_datetime(dt_from, utc=False),
+                "timestamp_local": to_naive_local_timestamp(dt_from),
                 "value": float(value),
             }
         )
     if not rows:
         return pd.DataFrame(columns=["timestamp_local", "value", "date_local"])
-    frame = pd.DataFrame(rows).sort_values("timestamp_local")
-    frame["date_local"] = frame["timestamp_local"].dt.date
+    frame = normalize_hourly_timestamps(pd.DataFrame(rows)).sort_values("timestamp_local")
     return frame
 
 
