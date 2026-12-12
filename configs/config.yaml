@@ -1,10 +1,11 @@
 # Central configuration — no hardcoded paths in code; override via env where noted.
+# Tuned for free-tier Google Colab (single year, stride-4 exports, one seed, fewer epochs/trials).
 
 project:
   name: aqi-satellite
   region: Delhi-NCR
   default_seed: 42
-  ensemble_seeds: [42, 7, 123]
+  ensemble_seeds: [42]
 
 paths:
   # Colab: mount Drive then set drive_root under MyDrive
@@ -28,8 +29,8 @@ paths:
   export_manifest: export_manifest.csv
 
 dates:
-  start: "2019-01-01"
-  end: "2024-06-30"
+  start: "2023-01-01"
+  end: "2023-12-31"
 
 region:
   # Delhi-NCR bounding box (approx.) for station filtering / EE queries
@@ -86,6 +87,8 @@ satellite:
   s5p_qa_threshold: 0.75
   export_batch_size: 20
   export_sleep_sec: 2.0
+  day_stride: 4
+  max_workers: 6
   max_retries: 5
   ee_task_batch_size: 15
   ee_task_pause_sec: 5.0
@@ -129,7 +132,7 @@ splits:
 training:
   image_backbone: efficientnet_b0
   batch_size: 32
-  max_epochs: 50
+  max_epochs: 30
   learning_rate_heads: 1.0e-3
   learning_rate_backbone: 1.0e-4
   weight_decay: 1.0e-4
@@ -141,13 +144,14 @@ training:
   log1p_target: false
   checkpoint_every_epoch: true
   warmup_epochs: 3
+  cache_patches: true
 
 image_only:
   strict_folds: [0, 1, 2, 3, 4]
   smoke_folds: [0]
 
 ablations:
-  seeds: [42, 7, 123]
+  seeds: [42]
   strict_folds: [0, 1, 2, 3, 4]
   manifest_file: ablations_manifest.csv
   include_missing_indicators: true
@@ -191,7 +195,7 @@ fusion:
   modality_dropout_p: 0.1
   strict_folds: [0, 1, 2, 3, 4]
   include_temporal_holdout: true
-  seeds: [42, 7, 123]
+  seeds: [42]
   smoke_protocol: temporal_holdout
 
 baselines:
@@ -200,8 +204,8 @@ baselines:
 optuna:
   storage_subdir: optuna
   groupkfold_splits: 5
-  xgb_n_trials: 80
-  lgb_n_trials: 80
+  xgb_n_trials: 30
+  lgb_n_trials: 30
   xgboost_study_name: delhi_aqi_xgboost
   lightgbm_study_name: delhi_aqi_lightgbm
   fusion_n_trials: 25
@@ -213,7 +217,7 @@ optuna:
   backbone_choices: [efficientnet_b0, resnet18]
 
 ensemble:
-  n_seeds: 3
+  n_seeds: 1
   blend_with_xgb: true
   strict_folds: [0, 1, 2, 3, 4]
   blend_grid_step: 0.05
@@ -237,7 +241,7 @@ evaluation:
 
 export:
   fold: 0
-  seeds: [42, 7, 123]
+  seeds: [42]
   export_onnx: false
 
 inference:

@@ -117,6 +117,10 @@ def build_dataset(cfg: dict[str, Any], *, smoke_test: bool = False) -> BuildResu
 
     rows_after_join = len(merged)
 
+    pm25_na = pd.to_numeric(merged["pm25"], errors="coerce").isna()
+    drop_log.add("pm25_label_missing", int(pm25_na.sum()))
+    merged = merged.loc[~pm25_na]
+
     if "patch_path" not in merged.columns:
         merged["patch_path"] = pd.NA
 

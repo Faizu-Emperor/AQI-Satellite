@@ -11,7 +11,7 @@ import torch
 from torch.utils.data import Dataset
 
 from aqi.aqi_utils import CATEGORY_ORDER, pm25_to_category
-from aqi.data.patches import load_patch_npy
+from aqi.data.patch_cache import load_patch_cached
 from aqi.data.tabular_preprocess import TabularPreprocessor
 
 
@@ -28,6 +28,7 @@ class FusionDataset(Dataset):
         predict_no2: bool,
         predict_aqi_category: bool,
         transform: Callable[[torch.Tensor], torch.Tensor] | None = None,
+        cache_patches: bool = True,
     ) -> None:
         self.frame = frame.iloc[indices].reset_index(drop=True)
         self.band_mean = band_mean
@@ -38,6 +39,8 @@ class FusionDataset(Dataset):
         self.predict_no2 = predict_no2
         self.predict_aqi_category = predict_aqi_category
         self.transform = transform
+        self.cache_patches = cache_patches
+        self._patch_cache: dict[str, np.ndarray] = {}
 
     def __len__(self) -> int:
         return len(self.frame)
@@ -49,7 +52,9 @@ class FusionDataset(Dataset):
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         row = self.frame.iloc[idx]
-        patch = load_patch_npy(Path(row["patch_path"])).astype(np.float32)
+        patch = load_patch_cached(
+            Path(row["patch_path"]), self._patch_cache, enabled=self.cache_patches
+        ).astype(np.float32)
         patch = (patch - self.band_mean[:, None, None]) / self.band_std[:, None, None]
         img = torch.from_numpy(patch)
         if self.transform:

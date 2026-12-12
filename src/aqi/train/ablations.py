@@ -149,6 +149,7 @@ def train_nn_ablation(
         band_mean, band_std = compute_band_statistics(frame, train_idx, max_samples=64 if smoke_test else None)
 
     log1p = bool(train_cfg.get("log1p_target", False))
+    cache_patches = bool(train_cfg.get("cache_patches", True))
     train_ds = AblationDataset(
         frame,
         train_idx,
@@ -158,6 +159,7 @@ def train_nn_ablation(
         tabular=tabular,
         log1p_target=log1p,
         transform=SatelliteTrainAugment() if use_image else None,
+        cache_patches=cache_patches,
     )
     val_ds = AblationDataset(
         frame,
@@ -168,6 +170,7 @@ def train_nn_ablation(
         tabular=tabular,
         log1p_target=log1p,
         transform=NoAugment() if use_image else None,
+        cache_patches=cache_patches,
     )
     test_ds = AblationDataset(
         frame,
@@ -178,6 +181,7 @@ def train_nn_ablation(
         tabular=tabular,
         log1p_target=log1p,
         transform=NoAugment() if use_image else None,
+        cache_patches=cache_patches,
     )
 
     batch_size = min(int(train_cfg.get("batch_size", 32)), 16 if smoke_test else 10_000)

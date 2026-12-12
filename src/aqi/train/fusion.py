@@ -98,6 +98,7 @@ def train_fusion_job(
     in_chans = infer_in_channels(frame.iloc[train_idx[0]]["patch_path"])
 
     log1p = bool(train_cfg.get("log1p_target", False))
+    cache_patches = bool(train_cfg.get("cache_patches", True))
     train_ds = FusionDataset(
         frame,
         train_idx,
@@ -108,6 +109,7 @@ def train_fusion_job(
         predict_no2=bool(fusion_cfg.get("predict_no2", False)),
         predict_aqi_category=bool(fusion_cfg.get("predict_aqi_category", False)),
         transform=SatelliteTrainAugment(),
+        cache_patches=cache_patches,
     )
     val_ds = FusionDataset(
         frame,
@@ -119,6 +121,7 @@ def train_fusion_job(
         predict_no2=bool(fusion_cfg.get("predict_no2", False)),
         predict_aqi_category=bool(fusion_cfg.get("predict_aqi_category", False)),
         transform=NoAugment(),
+        cache_patches=cache_patches,
     )
     test_ds = FusionDataset(
         frame,
@@ -130,6 +133,7 @@ def train_fusion_job(
         predict_no2=bool(fusion_cfg.get("predict_no2", False)),
         predict_aqi_category=bool(fusion_cfg.get("predict_aqi_category", False)),
         transform=NoAugment(),
+        cache_patches=cache_patches,
     )
 
     batch_size = min(int(train_cfg.get("batch_size", 32)), 16 if smoke_test else 10_000)
@@ -258,6 +262,23 @@ def train_fusion_job(
     }
 
 
+def fusion_job_complete(cfg: dict[str, Any], protocol: str, fold: int | None, seed: int) -> bool:
+    ckpt = fusion_checkpoint_dir(cfg, protocol, fold, seed) / "best.pt"
+    if not ckpt.is_file():
+        return False
+    metrics_path = Path(cfg["paths"]["metrics_dir"]) / "fusion.csv"
+    if not metrics_path.is_file():
+        return False
+    df = pd.read_csv(metrics_path)
+    fold_val = int(fold) if fold is not None else -1
+    mask = (
+        (df["protocol"].astype(str) == protocol)
+        & (pd.to_numeric(df["fold"], errors="coerce").fillna(-1).astype(int) == fold_val)
+        & (pd.to_numeric(df["seed"], errors="coerce").astype(int) == int(seed))
+    )
+    return bool(mask.any())
+
+
 def run_fusion_training(
     cfg: dict[str, Any],
     *,
@@ -269,6 +290,8 @@ def run_fusion_training(
     run_dir = init_run_dir(cfg, run_id)
     rows: list[dict[str, Any]] = []
     for protocol, fold, seed in jobs:
+        if resume and fusion_job_complete(cfg, protocol, fold, seed):
+            continue
         row = train_fusion_job(
             cfg,
             protocol=protocol,
@@ -279,9 +302,11 @@ def run_fusion_training(
             run_dir=run_dir,
         )
         rows.append(row)
-    df = pd.DataFrame(rows)
     metrics_path = Path(cfg["paths"]["metrics_dir"]) / "fusion.csv"
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    if not rows and resume and metrics_path.is_file():
+        return pd.read_csv(metrics_path)
+    df = pd.DataFrame(rows)
     if resume and metrics_path.is_file():
         prev = pd.read_csv(metrics_path)
         key_cols = ["protocol", "fold", "seed"]

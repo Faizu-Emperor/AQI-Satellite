@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 from _common import base_parser, load_cfg_from_args
 
@@ -32,14 +33,41 @@ def build_jobs(cfg: dict[str, Any], smoke_test: bool) -> list[tuple[str, int | N
     return jobs
 
 
+def filter_jobs(
+    jobs: list[tuple[str, int | None, int]],
+    *,
+    protocol: str | None,
+    fold: int | None,
+    seed: int | None,
+) -> list[tuple[str, int | None, int]]:
+    out = jobs
+    if protocol:
+        out = [j for j in out if j[0] == protocol]
+    if fold is not None:
+        out = [j for j in out if j[1] == fold]
+    if seed is not None:
+        out = [j for j in out if j[2] == seed]
+    return out
+
+
 def main() -> None:
     parser = base_parser(__doc__ or "")
+    parser.add_argument("--protocol", type=str, default=None, help="Run only this split protocol")
+    parser.add_argument("--fold", type=int, default=None, help="Strict fold index (leave_station_out only)")
+    parser.add_argument("--seed", type=int, default=None, help="Run only this random seed")
     args = parser.parse_args()
     cfg = load_cfg_from_args(args)
 
     smoke = args.smoke_test
     run_id = make_run_id("fusion_smoke" if smoke else "fusion")
-    jobs = build_jobs(cfg, smoke)
+    jobs = filter_jobs(
+        build_jobs(cfg, smoke),
+        protocol=args.protocol,
+        fold=args.fold,
+        seed=args.seed,
+    )
+    if not jobs:
+        raise SystemExit("No fusion jobs match the requested filters.")
 
     df = run_fusion_training(cfg, jobs=jobs, smoke_test=smoke, resume=args.resume, run_id=run_id)
     metrics_path = Path(cfg["paths"]["metrics_dir"]) / "fusion.csv"
@@ -47,7 +75,7 @@ def main() -> None:
     print("Run directory:", Path(cfg["paths"]["runs_dir"]) / run_id)
     print("Wrote:", metrics_path)
     print("\n=== Stage 8 acceptance summary ===")
-    print(f"Runs completed: {len(jobs)}")
+    print(f"Jobs scheduled: {len(jobs)}")
     print(df[["protocol", "fold", "seed", "test_rmse", "test_r2", "test_category_accuracy", "train_seconds"]].to_string(index=False))
 
 

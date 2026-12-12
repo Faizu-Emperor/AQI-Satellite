@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -15,8 +16,31 @@ sys.path.insert(0, str(ROOT / "src"))
 from aqi.config import load_config  # noqa: E402
 
 
-def _demo_samples(assets: Path, n: int = 8) -> list[dict]:
-    stations = [
+def _load_stations_lookup() -> pd.DataFrame:
+    path = ROOT / "data" / "stations.csv"
+    if not path.is_file() or path.stat().st_size <= 20:
+        return pd.DataFrame(columns=["station_id", "name", "lat", "lon"])
+    stations = pd.read_csv(path)
+    if "id" in stations.columns:
+        stations = stations.rename(columns={"id": "station_id"})
+    stations["station_id"] = stations["station_id"].astype(str)
+    return stations[["station_id", "name", "lat", "lon"]]
+
+
+def _station_fields(stations: pd.DataFrame, station_id: str, fallback_name: str) -> dict:
+    row = stations.loc[stations["station_id"] == str(station_id)]
+    if row.empty:
+        return {"station_name": fallback_name, "lat": 28.6, "lon": 77.25}
+    r = row.iloc[0]
+    return {
+        "station_name": str(r["name"]) if pd.notna(r["name"]) else fallback_name,
+        "lat": float(r["lat"]),
+        "lon": float(r["lon"]),
+    }
+
+
+def _demo_samples(assets: Path, stations: pd.DataFrame, n: int = 8) -> list[dict]:
+    defaults = [
         {"station_id": "8118", "station_name": "ITO Delhi", "lat": 28.6289, "lon": 77.241},
         {"station_id": "8119", "station_name": "Anand Vihar", "lat": 28.6469, "lon": 77.316},
         {"station_id": "8120", "station_name": "Siri Fort", "lat": 28.5504, "lon": 77.218},
@@ -26,7 +50,10 @@ def _demo_samples(assets: Path, n: int = 8) -> list[dict]:
     patch_dir.mkdir(parents=True, exist_ok=True)
     samples: list[dict] = []
     for i in range(n):
-        st = stations[i % len(stations)]
+        st = defaults[i % len(defaults)]
+        geo = _station_fields(stations, st["station_id"], st["station_name"])
+        if stations.empty:
+            geo = {"station_name": st["station_name"], "lat": st["lat"], "lon": st["lon"]}
         date = f"2023-{1 + (i % 12):02d}-{(i % 27) + 1:02d}"
         patch = rng.uniform(0, 0.3, (5, 64, 64)).astype(np.float32)
         patch[0] += rng.uniform(0.2, 0.5)
@@ -38,9 +65,9 @@ def _demo_samples(assets: Path, n: int = 8) -> list[dict]:
             {
                 "sample_id": f"demo_{i:02d}",
                 "station_id": st["station_id"],
-                "station_name": st["station_name"],
-                "lat": st["lat"],
-                "lon": st["lon"],
+                "station_name": geo["station_name"],
+                "lat": geo["lat"],
+                "lon": geo["lon"],
                 "date": date,
                 "pm25_true": round(pm25_true, 2),
                 "pred_blend": round(pred, 2),
@@ -64,10 +91,9 @@ def main() -> None:
     pred_path = Path(cfg["paths"]["report_dir"]) / "strict_test_predictions.parquet"
     samples: list[dict] = []
     source = "demo_synthetic"
+    stations = _load_stations_lookup()
 
     if pred_path.is_file():
-        import pandas as pd
-
         from aqi.data.patches import load_patch_npy
         from aqi.ensemble.tabular_models import tabular_feature_cols_for_cfg
         from aqi.data.splits import load_dataset_indexed
@@ -88,14 +114,16 @@ def main() -> None:
             patch = load_patch_npy(patch_src)
             fname = f"sample_{i:02d}.npy"
             np.save(patch_dir / fname, patch)
-            tab = {c: float(r[c]) if c in r.index and pd.notna(r[c]) else float("nan") for c in feature_cols[:12]}
+            sid = str(row["station_id"])
+            geo = _station_fields(stations, sid, sid)
+            tab = {c: float(r[c]) if c in r.index and pd.notna(r[c]) else float("nan") for c in feature_cols}
             samples.append(
                 {
                     "sample_id": f"sample_{i:02d}",
-                    "station_id": str(row["station_id"]),
-                    "station_name": str(row.get("station_name", row["station_id"])),
-                    "lat": float(r.get("lat", 28.6)),
-                    "lon": float(r.get("lon", 77.25)),
+                    "station_id": sid,
+                    "station_name": geo["station_name"],
+                    "lat": geo["lat"],
+                    "lon": geo["lon"],
                     "date": str(row["date"]),
                     "pm25_true": float(row["pm25_true"]),
                     "pred_blend": float(row["pred_blend"]),
@@ -108,7 +136,7 @@ def main() -> None:
             source = "strict_test_predictions"
 
     if not samples:
-        samples = _demo_samples(assets)
+        samples = _demo_samples(assets, stations)
 
     manifest = {
         "version": 1,

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,7 @@ from aqi.satellite.s2_composite import (
     sample_patch_array,
     stack_bands,
 )
+from aqi.satellite.jobs import load_export_jobs
 from aqi.satellite.scalars import maiac_aod, s5p_scalars
 
 
@@ -37,15 +40,6 @@ def _resolve_paths(cfg: dict[str, Any]) -> dict[str, Path]:
     }
 
 
-def load_export_jobs(cfg: dict[str, Any]) -> pd.DataFrame:
-    labels = pd.read_csv(cfg["paths"]["labels_daily_file"])
-    stations = pd.read_csv(cfg["paths"]["stations_file"])
-    labels["date"] = pd.to_datetime(labels["date"]).dt.date.astype(str)
-    stations = stations.rename(columns={"id": "station_id"})
-    jobs = labels.merge(stations[["station_id", "lat", "lon", "name"]], on="station_id", how="inner")
-    return jobs.sort_values(["station_id", "date"]).reset_index(drop=True)
-
-
 def export_station_day(
     row: pd.Series,
     cfg: dict[str, Any],
@@ -53,6 +47,7 @@ def export_station_day(
     *,
     submit_geotiff_task: bool,
     geotiff_specs: list[dict],
+    geotiff_lock: threading.Lock,
 ) -> dict[str, Any]:
     sat = cfg["satellite"]
     window = int(sat["composite_window_days"])
@@ -95,13 +90,13 @@ def export_station_day(
     np.save(patch_path, patch_arr)
 
     if submit_geotiff_task:
-        geotiff_specs.append(
-            {
-                "description": f"s2_{station_id}_{row['date']}",
-                "image": composite.select(sat["bands_rgb"]),
-                "region": region,
-            }
-        )
+        spec = {
+            "description": f"s2_{station_id}_{row['date']}",
+            "image": composite.select(sat["bands_rgb"]),
+            "region": region,
+        }
+        with geotiff_lock:
+            geotiff_specs.append(spec)
 
     aod = maiac_aod(
         sat["modis_maiac_collection"],
@@ -151,22 +146,32 @@ def run_exports(
 
     batch_size = int(sat_cfg.get("export_batch_size", 20))
     sleep_sec = float(sat_cfg.get("export_sleep_sec", 2.0))
+    max_workers = int(sat_cfg.get("max_workers", 6))
     geotiff_specs: list[dict] = []
+    geotiff_lock = threading.Lock()
+    manifest_lock = threading.Lock()
+    completed_since_save = 0
 
-    for idx, row in jobs.iterrows():
+    pending_rows: list[pd.Series] = []
+    for _, row in jobs.iterrows():
         key = (int(row["station_id"]), str(row["date"])[:10])
         if key in done:
             continue
+        pending_rows.append(row)
+
+    def _run_one(row: pd.Series) -> dict[str, Any]:
+        key = (int(row["station_id"]), str(row["date"])[:10])
         try:
-            result = export_station_day(
+            return export_station_day(
                 row,
                 cfg,
                 paths,
                 submit_geotiff_task=submit_geotiff_tasks,
                 geotiff_specs=geotiff_specs,
+                geotiff_lock=geotiff_lock,
             )
         except Exception as exc:  # noqa: BLE001
-            result = {
+            return {
                 "station_id": key[0],
                 "date": key[1],
                 "status": "failed",
@@ -181,12 +186,23 @@ def run_exports(
                 "valid_fraction": None,
                 "error": str(exc)[:500],
             }
-        manifest = upsert_row(manifest, result)
-        if (idx + 1) % batch_size == 0:
-            save_manifest(manifest, manifest_path)
-            save_manifest(manifest, paths["manifest_repo"])
-            time.sleep(sleep_sec)
 
+    nonlocal_manifest = manifest
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = [pool.submit(_run_one, row) for row in pending_rows]
+        for fut in as_completed(futures):
+            result = fut.result()
+            with manifest_lock:
+                nonlocal_manifest = upsert_row(nonlocal_manifest, result)
+                completed_since_save += 1
+                if completed_since_save >= batch_size:
+                    save_manifest(nonlocal_manifest, manifest_path)
+                    save_manifest(nonlocal_manifest, paths["manifest_repo"])
+                    completed_since_save = 0
+                    time.sleep(sleep_sec)
+
+    manifest = nonlocal_manifest
     save_manifest(manifest, manifest_path)
     save_manifest(manifest, paths["manifest_repo"])
 

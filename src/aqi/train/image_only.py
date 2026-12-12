@@ -108,6 +108,7 @@ def train_image_fold(
     stats_cap = 64 if smoke_test else None
     band_mean, band_std = compute_band_statistics(frame, train_idx, max_samples=stats_cap)
 
+    cache_patches = bool(train_cfg.get("cache_patches", True))
     train_ds = PatchDataset(
         frame,
         train_idx,
@@ -115,6 +116,7 @@ def train_image_fold(
         band_std,
         log1p_target=bool(train_cfg.get("log1p_target", False)),
         transform=SatelliteTrainAugment(),
+        cache_patches=cache_patches,
     )
     val_ds = PatchDataset(
         frame,
@@ -123,6 +125,7 @@ def train_image_fold(
         band_std,
         log1p_target=bool(train_cfg.get("log1p_target", False)),
         transform=NoAugment(),
+        cache_patches=cache_patches,
     )
     test_ds = PatchDataset(
         frame,
@@ -131,6 +134,7 @@ def train_image_fold(
         band_std,
         log1p_target=bool(train_cfg.get("log1p_target", False)),
         transform=NoAugment(),
+        cache_patches=cache_patches,
     )
 
     batch_size = int(train_cfg.get("batch_size", 32))

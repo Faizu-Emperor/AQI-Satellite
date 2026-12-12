@@ -10,7 +10,7 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset
 
-from aqi.data.patches import load_patch_npy
+from aqi.data.patch_cache import load_patch_cached
 from aqi.data.tabular_preprocess import TabularPreprocessor
 
 
@@ -26,6 +26,7 @@ class AblationDataset(Dataset):
         tabular: TabularPreprocessor | None,
         log1p_target: bool,
         transform: Callable | None = None,
+        cache_patches: bool = True,
     ) -> None:
         self.frame = frame.iloc[indices].reset_index(drop=True)
         self.use_image = use_image
@@ -35,6 +36,8 @@ class AblationDataset(Dataset):
         self.tab_matrix = tabular.transform(frame, indices) if tabular else None
         self.log1p_target = log1p_target
         self.transform = transform
+        self.cache_patches = cache_patches
+        self._patch_cache: dict[str, np.ndarray] = {}
 
     def __len__(self) -> int:
         return len(self.frame)
@@ -44,7 +47,9 @@ class AblationDataset(Dataset):
         sample: dict[str, torch.Tensor] = {}
         if self.use_image:
             assert self.band_mean is not None and self.band_std is not None
-            patch = load_patch_npy(Path(row["patch_path"])).astype(np.float32)
+            patch = load_patch_cached(
+                Path(row["patch_path"]), self._patch_cache, enabled=self.cache_patches
+            ).astype(np.float32)
             patch = (patch - self.band_mean[:, None, None]) / self.band_std[:, None, None]
             img = torch.from_numpy(patch)
             if self.transform:

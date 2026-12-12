@@ -10,6 +10,7 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset
 
+from aqi.data.patch_cache import load_patch_cached
 from aqi.data.patches import load_patch_npy
 
 
@@ -53,6 +54,7 @@ class PatchDataset(Dataset):
         target_col: str = "pm25",
         log1p_target: bool = False,
         transform: Callable[[torch.Tensor], torch.Tensor] | None = None,
+        cache_patches: bool = True,
     ) -> None:
         self.frame = frame.iloc[indices].reset_index(drop=True)
         self.band_mean = band_mean
@@ -60,6 +62,8 @@ class PatchDataset(Dataset):
         self.target_col = target_col
         self.log1p_target = log1p_target
         self.transform = transform
+        self.cache_patches = cache_patches
+        self._patch_cache: dict[str, np.ndarray] = {}
 
     def __len__(self) -> int:
         return len(self.frame)
@@ -67,7 +71,7 @@ class PatchDataset(Dataset):
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
         row = self.frame.iloc[idx]
         path = Path(row["patch_path"])
-        patch = load_patch_npy(path).astype(np.float32)
+        patch = load_patch_cached(path, self._patch_cache, enabled=self.cache_patches).astype(np.float32)
         patch = (patch - self.band_mean[:, None, None]) / self.band_std[:, None, None]
         x = torch.from_numpy(patch)
         if self.transform:
