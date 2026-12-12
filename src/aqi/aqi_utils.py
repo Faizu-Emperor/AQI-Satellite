@@ -25,6 +25,7 @@ class AqiCategory(str, Enum):
     VERY_POOR = "Very Poor"
     SEVERE = "Severe"
 
+CATEGORY_ORDER: list[str] = [c.value for c in AqiCategory] 
 
 CATEGORY_COLORS: Final[dict[str, str]] = {
     AqiCategory.GOOD.value: "#009966",
