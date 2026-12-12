@@ -1,0 +1,267 @@
+# Central configuration — no hardcoded paths in code; override via env where noted.
+
+project:
+  name: aqi-satellite
+  region: Delhi-NCR
+  default_seed: 42
+  ensemble_seeds: [42, 7, 123]
+
+paths:
+  # Colab: mount Drive then set drive_root under MyDrive
+  drive_root: /content/drive/MyDrive/aqi_project
+  repo_dir: /content/aqi-satellite
+  data_dir: data
+  labels_dir: data/labels
+  features_dir: data/features
+  splits_dir: data/splits
+  stations_file: data/stations.csv
+  labels_daily_file: data/labels/labels_daily.csv
+  weather_file: data/features/weather.csv
+  dataset_parquet: data/features/dataset.parquet
+  models_dir: models
+  outputs_dir: outputs
+  runs_dir: outputs/runs
+  figures_dir: outputs/figures
+  metrics_dir: outputs/metrics
+  report_dir: outputs/report
+  patches_subdir: patches
+  export_manifest: export_manifest.csv
+
+dates:
+  start: "2019-01-01"
+  end: "2024-06-30"
+
+region:
+  # Delhi-NCR bounding box (approx.) for station filtering / EE queries
+  bbox:
+    west: 76.8
+    south: 28.4
+    east: 77.6
+    north: 28.9
+
+earth_engine:
+  # Set GEE_PROJECT env var or Colab secret; used by ee.Initialize(project=...)
+  project_env_var: GEE_PROJECT
+
+secrets:
+  openaq_api_key_env_var: OPENAQ_API_KEY
+  cds_api_key_env_var: CDSAPI_KEY
+
+openaq:
+  base_url: https://api.openaq.org/v3
+  iso: IN
+  pollutants: [pm25, no2]
+  pollutant_aliases:
+    pm25: [pm25, "pm2.5"]
+    no2: [no2]
+  min_valid_hours_per_day: 18
+  pm25_max_ug_m3: 1000
+  no2_max_ug_m3: 2000
+  cache_subdir: cache/openaq
+  page_limit: 1000
+  request_timeout_sec: 60
+  request_pause_sec: 0.15
+  max_retries: 5
+  flatline_min_run_hours: 12
+
+labels:
+  drop_negative: true
+  require_min_hours: 18
+  drop_flagged_hours: true
+
+satellite:
+  sentinel2_collection: COPERNICUS/S2_SR_HARMONIZED
+  modis_maiac_collection: MODIS/061/MCD19A2_GRANULES
+  s5p_no2_collection: COPERNICUS/S5P/OFFL/L3_NO2
+  s5p_co_collection: COPERNICUS/S5P/OFFL/L3_CO
+  s5p_aer_ai_collection: COPERNICUS/S5P/OFFL/L3_AER_AI
+  composite_window_days: 3
+  patch_size_px: 128
+  s2_scale_m: 10
+  buffer_km_s5p: 5
+  bands_rgb: [B4, B3, B2]
+  optional_bands: [B8, B11]
+  min_valid_fraction: 0.5
+  cloud_fraction_log: true
+  s5p_qa_threshold: 0.75
+  export_batch_size: 20
+  export_sleep_sec: 2.0
+  max_retries: 5
+  ee_task_batch_size: 15
+  ee_task_pause_sec: 5.0
+  drive_export_folder: aqi_s2_geotiff
+  wait_for_geotiff_tasks: false
+
+dataset:
+  require_export_status_ok: true
+  require_patch_exists: true
+  min_valid_fraction: 0.5
+
+weather:
+  era5_land_collection: ECMWF/ERA5_LAND/DAILY_AGGR
+  variables:
+    - temperature_2m
+    - dewpoint_temperature_2m
+    - u_component_of_wind_10m
+    - v_component_of_wind_10m
+    - surface_pressure
+    - total_precipitation_sum
+  era5_scale_m: 11132
+  blh_source: cds_era5_single_levels
+  open_meteo_fallback: true
+  open_meteo_archive_url: https://archive-api.open-meteo.com/v1/archive
+  cds_dataset: reanalysis-era5-single-levels
+  cds_blh_variable: boundary_layer_height
+  cache_subdir: cache/weather
+  manifest_filename: weather_manifest.csv
+  request_pause_sec: 0.2
+  max_retries: 5
+  nan_warn_threshold: 0.5
+  stubble_season_months: [10, 11]
+
+splits:
+  strict_n_folds: 5
+  temporal_test_fraction: 0.2
+  random_split_fraction_test: 0.2
+  random_split_reference_only: true
+  val_fraction_from_train: 0.15
+
+training:
+  image_backbone: efficientnet_b0
+  batch_size: 32
+  max_epochs: 50
+  learning_rate_heads: 1.0e-3
+  learning_rate_backbone: 1.0e-4
+  weight_decay: 1.0e-4
+  dropout: 0.2
+  huber_delta: 1.0
+  use_amp: true
+  freeze_backbone_epochs: 5
+  early_stopping_patience: 8
+  log1p_target: false
+  checkpoint_every_epoch: true
+  warmup_epochs: 3
+
+image_only:
+  strict_folds: [0, 1, 2, 3, 4]
+  smoke_folds: [0]
+
+ablations:
+  seeds: [42, 7, 123]
+  strict_folds: [0, 1, 2, 3, 4]
+  manifest_file: ablations_manifest.csv
+  include_missing_indicators: true
+  feature_groups:
+    calendar: [doy_sin, doy_cos, weekday, month, stubble_season]
+    weather: [t2m, dewpoint, rh, wind_speed, wind_dir_sin, wind_dir_cos, surface_pressure, precipitation, blh]
+    satellite: [aod_047, aod_055, s5p_no2, s5p_co, s5p_aer_ai, s5p_valid_fraction, cloud_fraction]
+  runs:
+    A0:
+      use_image: false
+      tabular_groups: [calendar]
+    A1:
+      use_image: false
+      tabular_groups: [weather]
+    A2:
+      use_image: true
+      tabular_groups: []
+    A3:
+      use_image: false
+      tabular_groups: [satellite]
+    A4:
+      use_image: true
+      tabular_groups: [satellite]
+    A5:
+      use_image: true
+      tabular_groups: [calendar, weather, satellite]
+    A6:
+      model: xgboost
+      use_image: false
+      tabular_groups: [calendar, weather, satellite]
+
+fusion:
+  image_embed_dim: 256
+  tabular_hidden: 128
+  tabular_embed_dim: 128
+  fusion_hidden: 64
+  predict_no2: false
+  predict_aqi_category: false
+  no2_loss_weight: 0.3
+  aqi_loss_weight: 0.2
+  modality_dropout_p: 0.1
+  strict_folds: [0, 1, 2, 3, 4]
+  include_temporal_holdout: true
+  seeds: [42, 7, 123]
+  smoke_protocol: temporal_holdout
+
+baselines:
+  models: [ridge, random_forest, xgboost, lightgbm]
+
+optuna:
+  storage_subdir: optuna
+  groupkfold_splits: 5
+  xgb_n_trials: 80
+  lgb_n_trials: 80
+  xgboost_study_name: delhi_aqi_xgboost
+  lightgbm_study_name: delhi_aqi_lightgbm
+  fusion_n_trials: 25
+  fusion_study_name: delhi_aqi_fusion
+  fusion_short_epochs: 5
+  fusion_tune_fold: 0
+  fusion_pruner_startup: 5
+  fusion_pruner_warmup_epochs: 1
+  backbone_choices: [efficientnet_b0, resnet18]
+
+ensemble:
+  n_seeds: 3
+  blend_with_xgb: true
+  strict_folds: [0, 1, 2, 3, 4]
+  blend_grid_step: 0.05
+
+evaluation:
+  primary_protocol: leave_station_out
+  report_protocols:
+    - leave_station_out
+    - temporal_holdout
+    - random_reference
+  seasons:
+    winter: [12, 1, 2]
+    summer: [3, 4, 5, 6]
+    monsoon: [7, 8, 9, 10, 11]
+  cloud_cover_bin_edges: [0.0, 0.2, 0.4, 0.6, 0.8, 1.01]
+  breakdown_min_count: 5
+  timeseries_n_stations: 3
+  gradcam_samples: 6
+  shap_explain_samples: 120
+  uncertainty_from_seed_spread: true
+
+export:
+  fold: 0
+  seeds: [42, 7, 123]
+  export_onnx: false
+
+inference:
+  model_pt: models/fusion_final.pt
+  scaler_pkl: models/scaler.pkl
+  metadata_json: models/metadata.json
+  xgb_json: models/xgb_final.json
+
+app:
+  use_precomputed_assets: true
+  live_earth_engine: false
+  assets_dir: app/assets
+
+cpcb:
+  # PM2.5 24h breakpoints (µg/m³) — categories derived in aqi_utils
+  pollutant: pm25
+  breakpoints_ug_m3:
+    good: [0, 30]
+    satisfactory: [31, 60]
+    moderate: [61, 90]
+    poor: [91, 120]
+    very_poor: [121, 250]
+    severe_min: 251
+
+logging:
+  log_git_hash: true
+  log_config_copy: true

@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Secrets
+.env
+*.pem
+
+# Large / generated data
+data/labels/*
+data/labels/cache/
+data/features/*
+data/features/cache/
+data/splits/*
+!data/labels/.gitkeep
+!data/features/.gitkeep
+!data/splits/.gitkeep
+data/rasters/
+data/patches/
+
+# Models and training outputs
+models/*.pt
+models/*.onnx
+models/*.pkl
+models/*.json
+!models/.gitkeep
+!models/metadata.json.example
+
+outputs/
+!outputs/.gitkeep
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+
+# Jupyter
+.ipynb_checkpoints/

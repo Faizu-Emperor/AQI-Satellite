@@ -1,0 +1,1 @@
+"""Weather and calendar feature extraction."""

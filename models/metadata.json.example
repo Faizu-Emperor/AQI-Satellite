@@ -1,0 +1,22 @@
+{
+  "format_version": 1,
+  "project": "aqi-satellite",
+  "feature_cols": ["t2m", "aod_047"],
+  "band_order": ["B4", "B3", "B2", "B8", "B11"],
+  "blend_weights": {
+    "fusion_mean": 0.45,
+    "xgboost": 0.3,
+    "lightgbm": 0.25
+  },
+  "model_files": {
+    "fusion_pt": "fusion_final.pt",
+    "xgb_json": "xgb_final.json",
+    "lgb_txt": "lgb_final.txt",
+    "scaler_pkl": "scaler.pkl"
+  },
+  "headline_metrics_strict_blend": {
+    "rmse": null,
+    "mae": null,
+    "r2": null
+  }
+}

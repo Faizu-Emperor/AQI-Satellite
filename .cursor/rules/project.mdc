@@ -1,0 +1,11 @@
+---
+description: AQI from satellite imagery project rules
+alwaysApply: true
+---
+- Follow PLAN.md. Work one stage at a time and stop after each acceptance check.
+- Training runs on Google Colab; code lives in this repo. Colab notebooks only call scripts.
+- No hardcoded paths; use configs/config.yaml. Big data lives on Google Drive.
+- NEVER split randomly for headline metrics. Use leave-station-out and temporal splits. Fit scalers on train only.
+- Fix seeds, log runs, make scripts resumable. Public datasets only; never fabricate labels.
+- Report all metrics honestly, including weak results.
+- The web app must call src/aqi/inference.py; do not duplicate model logic.

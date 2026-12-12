@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "source": "demo_synthetic",
+  "samples": [
+    {
+      "sample_id": "demo_00",
+      "station_id": "8118",
+      "station_name": "ITO Delhi",
+      "lat": 28.6289,
+      "lon": 77.241,
+      "date": "2023-01-01",
+      "pm25_true": 82.11,
+      "pred_blend": 100.57,
+      "uncertainty": 2.93,
+      "patch_file": "patches/demo_00.npy",
+      "tabular": {
+        "t2m": 299.2412632759325,
+        "aod_047": 0.8618050517795831,
+        "cloud_fraction": 0.5863334446651733,
+        "wind_speed": 2.445681096720105
+      }
+    },
+    {
+      "sample_id": "demo_01",
+      "station_id": "8119",
+      "station_name": "Anand Vihar",
+      "lat": 28.6469,
+      "lon": 77.316,
+      "date": "2023-02-02",
+      "pm25_true": 88.15,
+      "pred_blend": 66.03,
+      "uncertainty": 4.48,
+      "patch_file": "patches/demo_01.npy",
+      "tabular": {
+        "t2m": 286.7063540230304,
+        "aod_047": 0.6799301057827092,
+        "cloud_fraction": 0.418695827524467,
+        "wind_speed": 6.671575117363154
+      }
+    },
+    {
+      "sample_id": "demo_02",
+      "station_id": "8120",
+      "station_name": "Siri Fort",
+      "lat": 28.5504,
+      "lon": 77.218,
+      "date": "2023-03-03",
+      "pm25_true": 106.18,
+      "pred_blend": 113.69,
+      "uncertainty": 5.5,
+      "patch_file": "patches/demo_02.npy",
+      "tabular": {
+        "t2m": 302.1389428477034,
+        "aod_047": 0.7593918352880674,
+        "cloud_fraction": 0.5230345389237969,
+        "wind_speed": 5.976485639490981
+      }
+    },
+    {
+      "sample_id": "demo_03",
+      "station_id": "8118",
+      "station_name": "ITO Delhi",
+      "lat": 28.6289,
+      "lon": 77.241,
+      "date": "2023-04-04",
+      "pm25_true": 63.86,
+      "pred_blend": 51.53,
+      "uncertainty": 3.91,
+      "patch_file": "patches/demo_03.npy",
+      "tabular": {
+        "t2m": 299.1582838942308,
+        "aod_047": 0.7661630207943663,
+        "cloud_fraction": 0.10022132814503956,
+        "wind_speed": 5.806490642566626
+      }
+    },
+    {
+      "sample_id": "demo_04",
+      "station_id": "8119",
+      "station_name": "Anand Vihar",
+      "lat": 28.6469,
+      "lon": 77.316,
+      "date": "2023-05-05",
+      "pm25_true": 137.96,
+      "pred_blend": 151.78,
+      "uncertainty": 3.63,
+      "patch_file": "patches/demo_04.npy",
+      "tabular": {
+        "t2m": 284.8584144402213,
+        "aod_047": 0.48678260112299476,
+        "cloud_fraction": 0.28279875770684176,
+        "wind_speed": 2.563746665835458
+      }
+    },
+    {
+      "sample_id": "demo_05",
+      "station_id": "8120",
+      "station_name": "Siri Fort",
+      "lat": 28.5504,
+      "lon": 77.218,
+      "date": "2023-06-06",
+      "pm25_true": 161.58,
+      "pred_blend": 185.0,
+      "uncertainty": 1.55,
+      "patch_file": "patches/demo_05.npy",
+      "tabular": {
+        "t2m": 287.3067213974576,
+        "aod_047": 0.534331957162371,
+        "cloud_fraction": 0.45136210830333146,
+        "wind_speed": 4.17006280739917
+      }
+    },
+    {
+      "sample_id": "demo_06",
+      "station_id": "8118",
+      "station_name": "ITO Delhi",
+      "lat": 28.6289,
+      "lon": 77.241,
+      "date": "2023-07-07",
+      "pm25_true": 174.73,
+      "pred_blend": 172.62,
+      "uncertainty": 1.29,
+      "patch_file": "patches/demo_06.npy",
+      "tabular": {
+        "t2m": 289.7914816210989,
+        "aod_047": 0.37636771924381174,
+        "cloud_fraction": 0.525896820007684,
+        "wind_speed": 5.190412251731829
+      }
+    },
+    {
+      "sample_id": "demo_07",
+      "station_id": "8119",
+      "station_name": "Anand Vihar",
+      "lat": 28.6469,
+      "lon": 77.316,
+      "date": "2023-08-08",
+      "pm25_true": 171.34,
+      "pred_blend": 165.31,
+      "uncertainty": 2.29,
+      "patch_file": "patches/demo_07.npy",
+      "tabular": {
+        "t2m": 281.34408643162897,
+        "aod_047": 0.24958870177734233,
+        "cloud_fraction": 0.07941304758014998,
+        "wind_speed": 7.400671731585971
+      }
+    }
+  ],
+  "stations": [
+    {
+      "station_id": "8118",
+      "name": "ITO Delhi",
+      "lat": 28.6289,
+      "lon": 77.241
+    },
+    {
+      "station_id": "8119",
+      "name": "Anand Vihar",
+      "lat": 28.6469,
+      "lon": 77.316
+    },
+    {
+      "station_id": "8120",
+      "name": "Siri Fort",
+      "lat": 28.5504,
+      "lon": 77.218
+    }
+  ]
+}
