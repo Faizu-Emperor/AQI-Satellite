@@ -53,6 +53,11 @@ def main() -> None:
     stations.to_csv(stations_path, index=False)
     labels.to_csv(labels_path, index=False)
 
+    if labels.empty:
+        print("\nNo daily labels were produced (empty hourly/daily after filters or no archive/API data).")
+        print("Wrote empty outputs with correct columns:", stations_path, labels_path)
+        raise SystemExit(1)
+
     save_label_figures(labels, figures_dir)
 
     summary_path = figures_dir / "stage1_fetch_summary.json"

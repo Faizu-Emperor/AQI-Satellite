@@ -1,20 +1,31 @@
-"""OpenAQ fetch orchestration for Stage 1."""
+"""OpenAQ fetch orchestration for Stage 1 (API and AWS archive)."""
 
 from __future__ import annotations
 
 import os
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from aqi.data.openaq_client import OpenAQClient, normalize_aliases, pick_sensor
+from aqi.labels.archive import (
+    concat_hourly_frames,
+    date_list_inclusive,
+    fetch_archive_hourly,
+    filter_locations_for_archive,
+    missing_archive_dates,
+)
 from aqi.labels.cleaning import (
     aggregate_daily,
     clean_hourly_values,
     drop_flatline_hours,
     hourly_records_to_frame,
 )
+
+STATIONS_COLUMNS = ["id", "name", "lat", "lon"]
+LABELS_COLUMNS = ["station_id", "date", "pm25", "no2", "n_hours"]
 
 
 def _location_sensors(location: dict[str, Any], client: OpenAQClient) -> list[dict[str, Any]]:
@@ -34,6 +45,79 @@ def _station_row(location: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _empty_stations() -> pd.DataFrame:
+    return pd.DataFrame(columns=STATIONS_COLUMNS)
+
+
+def _empty_labels() -> pd.DataFrame:
+    return pd.DataFrame(columns=LABELS_COLUMNS)
+
+
+def _process_hourly_to_daily(
+    hourly: pd.DataFrame,
+    *,
+    max_value: float,
+    drop_negative: bool,
+    flatline_run: int,
+    min_hours: int,
+    stats: dict[str, Any],
+) -> pd.DataFrame:
+    n_raw = len(hourly)
+    stats["hour_rows_raw"] = int(stats.get("hour_rows_raw", 0)) + n_raw
+    cleaned = clean_hourly_values(hourly, max_value=max_value, drop_negative=drop_negative)
+    stats["hour_rows_dropped_cleaning"] = int(stats.get("hour_rows_dropped_cleaning", 0)) + (n_raw - len(cleaned))
+    after_flat = drop_flatline_hours(cleaned, flatline_run)
+    stats["hour_rows_dropped_flatline"] = int(stats.get("hour_rows_dropped_flatline", 0)) + (
+        len(cleaned) - len(after_flat)
+    )
+    daily = aggregate_daily(after_flat, min_hours=min_hours)
+    stats["daily_rows_accum"] = int(stats.get("daily_rows_accum", 0)) + len(daily)
+    return daily
+
+
+def _api_hours_for_dates(
+    client: OpenAQClient,
+    sensor_id: int,
+    days: list[date],
+) -> list[dict[str, Any]]:
+    if not days:
+        return []
+    start = min(days).isoformat()
+    end = max(days).isoformat()
+    hours = client.sensor_hours(sensor_id, start, end)
+    day_set = set(days)
+    filtered: list[dict[str, Any]] = []
+    for rec in hours:
+        period = rec.get("period") or {}
+        dt_from = (period.get("datetimeFrom") or {}).get("local") or (period.get("datetimeFrom") or {}).get("utc")
+        if not dt_from:
+            continue
+        ts = pd.to_datetime(str(dt_from).split("+")[0].replace("Z", ""), utc=False)
+        if ts.date() in day_set:
+            filtered.append(rec)
+    return filtered
+
+
+def _print_fetch_stats(stats: dict[str, Any]) -> None:
+    print("\n--- Stage 1 fetch counts ---")
+    for key in (
+        "locations_in_bbox",
+        "locations_after_pm25_date_filter",
+        "archive_files_hit",
+        "archive_files_cached",
+        "archive_files_404",
+        "archive_files_error",
+        "api_fallback_hour_rows",
+        "hour_rows_raw",
+        "hour_rows_dropped_cleaning",
+        "hour_rows_dropped_flatline",
+        "daily_rows",
+        "stations_with_labels",
+    ):
+        if key in stats:
+            print(f"  {key}: {stats[key]}")
+
+
 def fetch_labels_openaq(
     cfg: dict[str, Any],
     *,
@@ -46,16 +130,24 @@ def fetch_labels_openaq(
     openaq_cfg = cfg["openaq"]
     labels_cfg = cfg["labels"]
     secrets = cfg["secrets"]
+    source = str(openaq_cfg.get("source", "archive")).lower()
     key_env = secrets.get("openaq_api_key_env_var", "OPENAQ_API_KEY")
     api_key = os.environ.get(key_env, "")
 
-    cache_dir = Path(paths["labels_dir"]) / openaq_cfg.get("cache_subdir", "cache/openaq")
-
+    range_start = pd.Timestamp(dates["start"])
+    range_end = pd.Timestamp(dates["end"])
     datetime_from = dates["start"]
     datetime_to = dates["end"]
+
     if smoke_test:
-        datetime_from = pd.Timestamp(datetime_to) - pd.Timedelta(days=30)
-        datetime_from = datetime_from.date().isoformat()
+        datetime_from = range_start.date().isoformat()
+        datetime_to = (range_start + pd.Timedelta(days=9)).date().isoformat()
+        range_end = pd.Timestamp(datetime_to)
+
+    date_list = date_list_inclusive(datetime_from, datetime_to)
+
+    cache_dir = Path(paths["labels_dir"]) / openaq_cfg.get("cache_subdir", "cache/openaq")
+    archive_cache = Path(paths["labels_dir"]) / openaq_cfg.get("archive_cache_subdir", "cache/archive")
 
     client = OpenAQClient(
         api_key=api_key,
@@ -75,16 +167,27 @@ def fetch_labels_openaq(
         north=bbox["north"],
         iso=openaq_cfg.get("iso", "IN"),
     )
-    if smoke_test:
-        locations = locations[:5]
+    stats: dict[str, Any] = {
+        "source": source,
+        "locations_in_bbox": len(locations),
+        "smoke_test": smoke_test,
+        "datetime_from": datetime_from,
+        "datetime_to": datetime_to,
+        "hour_rows_raw": 0,
+        "hour_rows_dropped_cleaning": 0,
+        "hour_rows_dropped_flatline": 0,
+        "daily_rows_accum": 0,
+        "api_fallback_hour_rows": 0,
+    }
 
     alias_cfg: dict[str, list[str]] = openaq_cfg.get("pollutant_aliases") or {
         "pm25": ["pm25", "pm2.5"],
         "no2": ["no2"],
     }
+    pm25_aliases = normalize_aliases(alias_cfg.get("pm25", ["pm25"]))
     pollutant_specs = {
         "pm25": {
-            "aliases": normalize_aliases(alias_cfg.get("pm25", ["pm25"])),
+            "aliases": pm25_aliases,
             "max_value": float(openaq_cfg.get("pm25_max_ug_m3", 1000)),
         },
         "no2": {
@@ -98,17 +201,39 @@ def fetch_labels_openaq(
     drop_negative = bool(labels_cfg.get("drop_negative", True))
     drop_flagged = bool(labels_cfg.get("drop_flagged_hours", True))
 
+    sensors_by_loc: dict[int, list[dict[str, Any]]] = {}
+    for loc in locations:
+        sensors_by_loc[int(loc["id"])] = _location_sensors(loc, client)
+
+    if source == "archive":
+        locations = filter_locations_for_archive(
+            locations, sensors_by_loc, pm25_aliases, range_start, range_end
+        )
+    if smoke_test:
+        locations = locations[:5]
+
+    stats["locations_after_pm25_date_filter"] = len(locations)
+    if not locations:
+        stats["daily_rows"] = 0
+        stats["stations_with_labels"] = 0
+        _print_fetch_stats(stats)
+        return _empty_stations(), _empty_labels(), stats
+
+    loc_ids = [int(loc["id"]) for loc in locations]
+    archive_status: dict[tuple[int, date], str] = {}
+    archive_parsed: dict[int, dict[str, list[pd.DataFrame]]] = {}
+    if source == "archive":
+        workers = int(openaq_cfg.get("archive_workers", 8))
+        archive_status, archive_parsed, counters = fetch_archive_hourly(
+            loc_ids, date_list, archive_cache, workers=workers, resume=resume
+        )
+        stats["archive_files_hit"] = counters.get("hit", 0)
+        stats["archive_files_cached"] = counters.get("cached", 0)
+        stats["archive_files_404"] = counters.get("not_found", 0)
+        stats["archive_files_error"] = counters.get("error", 0)
+
     stations: list[dict[str, Any]] = []
     daily_frames: list[pd.DataFrame] = []
-    stats: dict[str, Any] = {
-        "locations_found": len(locations),
-        "sensors_fetched": 0,
-        "hour_rows_raw": 0,
-        "daily_rows": 0,
-        "smoke_test": smoke_test,
-        "datetime_from": datetime_from,
-        "datetime_to": datetime_to,
-    }
 
     for loc in locations:
         loc_id = int(loc["id"])
@@ -116,26 +241,36 @@ def fetch_labels_openaq(
             station = _station_row(loc)
         except (TypeError, ValueError):
             continue
-        sensors = _location_sensors(loc, client)
+        sensors = sensors_by_loc.get(loc_id) or []
         station_daily: dict[str, pd.DataFrame] = {}
 
         for pollutant, spec in pollutant_specs.items():
             sensor = pick_sensor(sensors, spec["aliases"])
             if not sensor:
                 continue
-            sensor_id = int(sensor["id"])
-            hours = client.sensor_hours(sensor_id, datetime_from, datetime_to)
-            stats["sensors_fetched"] += 1
-            stats["hour_rows_raw"] += len(hours)
 
-            hourly = hourly_records_to_frame(hours, drop_flagged=drop_flagged)
-            hourly = clean_hourly_values(
+            hourly_parts: list[pd.DataFrame] = []
+            if source == "archive":
+                hourly_parts = list((archive_parsed.get(loc_id) or {}).get(pollutant, []))
+
+            missing_days = missing_archive_dates(archive_status, loc_id, date_list) if source == "archive" else []
+            if source == "api" or missing_days:
+                api_days = date_list if source == "api" else missing_days
+                hours = _api_hours_for_dates(client, int(sensor["id"]), api_days)
+                stats["api_fallback_hour_rows"] = int(stats.get("api_fallback_hour_rows", 0)) + len(hours)
+                api_frame = hourly_records_to_frame(hours, drop_flagged=drop_flagged)
+                if not api_frame.empty:
+                    hourly_parts.append(api_frame)
+
+            hourly = concat_hourly_frames(hourly_parts)
+            daily = _process_hourly_to_daily(
                 hourly,
                 max_value=spec["max_value"],
                 drop_negative=drop_negative,
+                flatline_run=flatline_run,
+                min_hours=min_hours,
+                stats=stats,
             )
-            hourly = drop_flatline_hours(hourly, flatline_run)
-            daily = aggregate_daily(hourly, min_hours=min_hours)
             if daily.empty:
                 continue
             daily = daily.rename(columns={"value": pollutant, "n_hours": f"n_hours_{pollutant}"})
@@ -163,13 +298,18 @@ def fetch_labels_openaq(
             merged[["station_id", "date", "pm25", "no2", "n_hours"]].sort_values("date")
         )
 
-    stations_df = pd.DataFrame(stations).drop_duplicates(subset=["id"]).sort_values("id")
+    stations_df = (
+        pd.DataFrame(stations).drop_duplicates(subset=["id"]).sort_values("id")
+        if stations
+        else _empty_stations()
+    )
     if daily_frames:
         labels_df = pd.concat(daily_frames, ignore_index=True)
         labels_df["date"] = pd.to_datetime(labels_df["date"]).dt.date
     else:
-        labels_df = pd.DataFrame(columns=["station_id", "date", "pm25", "no2", "n_hours"])
+        labels_df = _empty_labels()
 
     stats["stations_with_labels"] = len(stations_df)
     stats["daily_rows"] = len(labels_df)
+    _print_fetch_stats(stats)
     return stations_df, labels_df, stats

@@ -49,6 +49,9 @@ secrets:
   cds_api_key_env_var: CDSAPI_KEY
 
 openaq:
+  source: archive
+  archive_workers: 8
+  archive_cache_subdir: cache/archive
   base_url: https://api.openaq.org/v3
   iso: IN
   pollutants: [pm25, no2]
