@@ -8,6 +8,8 @@ import numpy as np
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
 
+from aqi.data.feature_columns import median_imputer
+
 
 @dataclass
 class TabularPreprocessor:
@@ -18,7 +20,7 @@ class TabularPreprocessor:
     @classmethod
     def fit(cls, frame, indices: list[int], feature_cols: list[str]) -> TabularPreprocessor:
         values = frame.iloc[indices][feature_cols].to_numpy(dtype=float)
-        imputer = SimpleImputer(strategy="median")
+        imputer = median_imputer()
         imputed = imputer.fit_transform(values)
         scaler = StandardScaler()
         scaler.fit(imputed)
@@ -39,7 +41,7 @@ class TabularPreprocessor:
     @classmethod
     def from_state_dict(cls, data: dict) -> TabularPreprocessor:
         stats = np.asarray(data["imputer_statistics"], dtype=float)
-        imputer = SimpleImputer(strategy="median")
+        imputer = median_imputer()
         imputer.statistics_ = stats
         imputer._fit_cols = len(stats)
         imputer.n_features_in_ = len(stats)

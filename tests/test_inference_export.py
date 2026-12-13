@@ -15,9 +15,8 @@ from aqi.inference import InferenceEngine
 
 def _build_tiny_bundle(models_dir: Path) -> tuple[np.ndarray, dict[str, float]]:
     torch = pytest.importorskip("torch")
-    from sklearn.impute import SimpleImputer
-
     from aqi.aqi_utils import breakpoints_from_config
+    from aqi.data.feature_columns import median_imputer
     from aqi.data.tabular_preprocess import TabularPreprocessor
     from aqi.models.fusion import FusionModel
 
@@ -33,7 +32,7 @@ def _build_tiny_bundle(models_dir: Path) -> tuple[np.ndarray, dict[str, float]]:
     )
     train_idx = list(range(30))
     tabular = TabularPreprocessor.fit(frame, train_idx, feature_cols)
-    imp = SimpleImputer(strategy="median")
+    imp = median_imputer()
     X = imp.fit_transform(frame.iloc[train_idx][feature_cols].to_numpy(dtype=float))
     y = frame.iloc[train_idx]["pm25"].to_numpy(dtype=float)
     import xgboost as xgb

@@ -70,9 +70,9 @@ def _band_order(cfg: dict[str, Any]) -> list[str]:
 
 
 def _fit_tree_imputer(frame: pd.DataFrame, feature_cols: list[str], train_idx: list[int]) -> dict[str, Any]:
-    from sklearn.impute import SimpleImputer
+    from aqi.data.feature_columns import median_imputer
 
-    imp = SimpleImputer(strategy="median")
+    imp = median_imputer()
     imp.fit(frame.iloc[train_idx][feature_cols].to_numpy(dtype=float))
     return {"strategy": "median", "statistics": imp.statistics_.tolist()}
 
@@ -83,9 +83,9 @@ def _train_tree_models(
     train_idx: list[int],
     cfg: dict[str, Any],
 ):
-    from sklearn.impute import SimpleImputer
+    from aqi.data.feature_columns import median_imputer
 
-    imp = SimpleImputer(strategy="median")
+    imp = median_imputer()
     X = imp.fit_transform(frame.iloc[train_idx][feature_cols].to_numpy(dtype=float))
     y = frame.iloc[train_idx]["pm25"].to_numpy(dtype=float)
     import lightgbm as lgb

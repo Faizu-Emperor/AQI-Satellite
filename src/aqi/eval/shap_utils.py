@@ -15,11 +15,10 @@ def fit_xgb_for_explain(
     train_idx: list[int],
     cfg: dict[str, Any],
 ):
-    from sklearn.impute import SimpleImputer
-
+    from aqi.data.feature_columns import median_imputer
     from aqi.ensemble.tabular_models import xgboost_params
 
-    imputer = SimpleImputer(strategy="median")
+    imputer = median_imputer()
     X = imputer.fit_transform(frame.iloc[train_idx][feature_cols].to_numpy(dtype=float))
     y = frame.iloc[train_idx]["pm25"].to_numpy(dtype=float)
     import xgboost as xgb

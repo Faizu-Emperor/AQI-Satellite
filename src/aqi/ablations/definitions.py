@@ -6,6 +6,8 @@ from typing import Any
 
 import pandas as pd
 
+from aqi.data.feature_columns import filter_observed_columns
+
 
 def expand_with_missing_indicators(frame: pd.DataFrame, base_cols: list[str]) -> list[str]:
     cols: list[str] = []
@@ -23,8 +25,10 @@ def columns_for_groups(frame: pd.DataFrame, groups: list[str], group_map: dict[s
     for g in groups:
         base.extend(group_map.get(g, []))
     if include_missing:
-        return expand_with_missing_indicators(frame, base)
-    return [c for c in base if c in frame.columns]
+        cols = expand_with_missing_indicators(frame, base)
+    else:
+        cols = [c for c in base if c in frame.columns]
+    return filter_observed_columns(frame, cols)
 
 
 def list_ablation_specs(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:

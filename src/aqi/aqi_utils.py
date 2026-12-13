@@ -51,12 +51,18 @@ def pm25_to_category(pm25: float) -> str:
     value = float(pm25)
     if value < 0:
         raise ValueError(f"pm25 must be non-negative, got {value}")
-    if value > 250.0:
-        return AqiCategory.SEVERE.value
-    for low, high, label in CPCB_PM25_BREAKPOINTS:
-        if low <= value <= high:
-            return label
-    raise ValueError(f"pm25 {value} did not match any CPCB breakpoint")
+    rounded = math.floor(value + 0.5)
+    if rounded <= 30:
+        return AqiCategory.GOOD.value
+    if rounded <= 60:
+        return AqiCategory.SATISFACTORY.value
+    if rounded <= 90:
+        return AqiCategory.MODERATE.value
+    if rounded <= 120:
+        return AqiCategory.POOR.value
+    if rounded <= 250:
+        return AqiCategory.VERY_POOR.value
+    return AqiCategory.SEVERE.value
 
 
 def category_color(category: str) -> str:

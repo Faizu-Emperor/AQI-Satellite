@@ -7,9 +7,9 @@ from typing import Any
 import numpy as np
 import optuna
 import pandas as pd
-from sklearn.impute import SimpleImputer
 from sklearn.model_selection import GroupKFold
 
+from aqi.data.feature_columns import median_imputer
 from aqi.data.splits import load_dataset_indexed
 from aqi.eval.metrics import regression_metrics
 from aqi.train.baselines import tabular_feature_columns
@@ -25,7 +25,7 @@ def _fit_predict_fold(
     model_type: str,
     seed: int,
 ) -> float:
-    imputer = SimpleImputer(strategy="median")
+    imputer = median_imputer()
     X_train = imputer.fit_transform(frame.iloc[train_idx][feature_cols].to_numpy(dtype=float))
     y_train = frame.iloc[train_idx]["pm25"].to_numpy(dtype=float)
     X_val = imputer.transform(frame.iloc[val_idx][feature_cols].to_numpy(dtype=float))

@@ -11,6 +11,8 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
+
+from aqi.data.feature_columns import filter_observed_columns, median_imputer
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -43,7 +45,7 @@ def tabular_feature_columns(frame: pd.DataFrame) -> list[str]:
             continue
         if frame[name].dtype.kind in "iufb":
             cols.append(name)
-    return sorted(cols)
+    return sorted(filter_observed_columns(frame, cols))
 
 
 def _preprocess_fit_transform(
@@ -52,7 +54,7 @@ def _preprocess_fit_transform(
     *,
     scale: bool,
 ) -> tuple[list[np.ndarray], SimpleImputer, StandardScaler | None]:
-    imputer = SimpleImputer(strategy="median")
+    imputer = median_imputer()
     X_train_imp = imputer.fit_transform(X_train)
     scaler: StandardScaler | None = None
     if scale:
@@ -132,7 +134,7 @@ def train_eval_split(
     if model_name == "ridge":
         pipe = Pipeline(
             [
-                ("imputer", SimpleImputer(strategy="median")),
+                ("imputer", median_imputer()),
                 ("scaler", StandardScaler()),
                 ("model", model_factory()),
             ]

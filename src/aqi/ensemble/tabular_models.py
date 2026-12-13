@@ -6,8 +6,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.impute import SimpleImputer
-
+from aqi.data.feature_columns import median_imputer
 from aqi.train.baselines import tabular_feature_columns
 
 
@@ -53,7 +52,7 @@ def fit_predict_tabular(
     cfg: dict[str, Any],
     model_type: str,
 ) -> np.ndarray:
-    imputer = SimpleImputer(strategy="median")
+    imputer = median_imputer()
     X_train = imputer.fit_transform(frame.iloc[train_idx][feature_cols].to_numpy(dtype=float))
     y_train = frame.iloc[train_idx]["pm25"].to_numpy(dtype=float)
     X_pred = imputer.transform(frame.iloc[predict_idx][feature_cols].to_numpy(dtype=float))
