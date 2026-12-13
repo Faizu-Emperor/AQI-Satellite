@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import date
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any
 import pandas as pd
 from tqdm import tqdm
 
-from aqi.data.openaq_client import OpenAQClient, normalize_aliases, pick_sensor
+from aqi.data.openaq_client import OpenAQClient, OpenAQError, normalize_aliases, pick_sensor
 from aqi.labels.archive import (
     concat_hourly_frames,
     daily_location_cache_path,
@@ -31,6 +32,26 @@ from aqi.labels.cleaning import (
 
 STATIONS_COLUMNS = ["id", "name", "lat", "lon"]
 LABELS_COLUMNS = ["station_id", "date", "pm25", "no2", "n_hours"]
+API_FALLBACK_MAX_DAY_SPAN = 31
+
+logger = logging.getLogger(__name__)
+
+
+def split_days_for_api_windows(days: list[date], *, max_inclusive_span: int = API_FALLBACK_MAX_DAY_SPAN) -> list[list[date]]:
+    """Group days so each window's last-first span is at most max_inclusive_span days."""
+    unique = sorted(set(days))
+    if not unique:
+        return []
+    chunks: list[list[date]] = []
+    start = 0
+    i = 0
+    while start < len(unique):
+        i = start
+        while i + 1 < len(unique) and (unique[i + 1] - unique[start]).days < max_inclusive_span:
+            i += 1
+        chunks.append(unique[start : i + 1])
+        start = i + 1
+    return chunks
 
 
 def _location_sensors(location: dict[str, Any], client: OpenAQClient) -> list[dict[str, Any]]:
@@ -87,10 +108,12 @@ def _api_hours_for_dates(
 ) -> list[dict[str, Any]]:
     if not days:
         return []
-    start = min(days).isoformat()
-    end = max(days).isoformat()
-    hours = client.sensor_hours(sensor_id, start, end)
     day_set = set(days)
+    hours: list[dict[str, Any]] = []
+    for window in split_days_for_api_windows(days):
+        start = window[0].isoformat()
+        end = window[-1].isoformat()
+        hours.extend(client.sensor_hours(sensor_id, start, end))
     filtered: list[dict[str, Any]] = []
     for rec in hours:
         period = rec.get("period") or {}
@@ -114,6 +137,7 @@ def _print_fetch_stats(stats: dict[str, Any]) -> None:
         "archive_files_error",
         "locations_daily_cache_hit",
         "api_fallback_hour_rows",
+        "api_fallback_failed",
         "hour_rows_raw",
         "hour_rows_dropped_cleaning",
         "hour_rows_dropped_flatline",
@@ -185,6 +209,7 @@ def fetch_labels_openaq(
         "hour_rows_dropped_flatline": 0,
         "daily_rows_accum": 0,
         "api_fallback_hour_rows": 0,
+        "api_fallback_failed": 0,
     }
 
     alias_cfg: dict[str, list[str]] = openaq_cfg.get("pollutant_aliases") or {
@@ -290,11 +315,25 @@ def fetch_labels_openaq(
             missing_days = missing_archive_dates(archive_status, loc_id, date_list) if source == "archive" else []
             if source == "api" or missing_days:
                 api_days = date_list if source == "api" else missing_days
-                hours = _api_hours_for_dates(client, int(sensor["id"]), api_days)
-                stats["api_fallback_hour_rows"] = int(stats.get("api_fallback_hour_rows", 0)) + len(hours)
-                api_frame = hourly_records_to_frame(hours, drop_flagged=drop_flagged)
-                if not api_frame.empty:
-                    hourly_parts.append(api_frame)
+                sensor_id = int(sensor["id"])
+                try:
+                    hours = _api_hours_for_dates(client, sensor_id, api_days)
+                except OpenAQError as exc:
+                    stats["api_fallback_failed"] = int(stats.get("api_fallback_failed", 0)) + 1
+                    win_from = min(api_days).isoformat() if api_days else "?"
+                    win_to = max(api_days).isoformat() if api_days else "?"
+                    logger.warning(
+                        "OpenAQ API fallback failed sensor_id=%s datetime_from=%s datetime_to=%s: %s",
+                        sensor_id,
+                        win_from,
+                        win_to,
+                        exc,
+                    )
+                else:
+                    stats["api_fallback_hour_rows"] = int(stats.get("api_fallback_hour_rows", 0)) + len(hours)
+                    api_frame = hourly_records_to_frame(hours, drop_flagged=drop_flagged)
+                    if not api_frame.empty:
+                        hourly_parts.append(api_frame)
 
             hourly = concat_hourly_frames(hourly_parts)
             daily = _process_hourly_to_daily(
@@ -323,12 +362,17 @@ def fetch_labels_openaq(
             if col not in merged.columns:
                 merged[col] = pd.NA
         merged["station_id"] = loc_id
-        if "n_hours_pm25" in merged.columns and "n_hours_no2" in merged.columns:
-            merged["n_hours"] = merged["n_hours_pm25"].combine_first(merged["n_hours_no2"])
-        elif "n_hours_pm25" in merged.columns:
-            merged["n_hours"] = merged["n_hours_pm25"]
+        n_hour_cols = [
+            c
+            for c in ("n_hours_pm25", "n_hours_no2")
+            if c in merged.columns and merged[c].notna().any()
+        ]
+        if len(n_hour_cols) == 2:
+            merged["n_hours"] = merged[n_hour_cols[0]].combine_first(merged[n_hour_cols[1]])
+        elif len(n_hour_cols) == 1:
+            merged["n_hours"] = merged[n_hour_cols[0]]
         else:
-            merged["n_hours"] = merged.get("n_hours_no2")
+            merged["n_hours"] = pd.NA
         labels_chunk = merged[["station_id", "date", "pm25", "no2", "n_hours"]].sort_values("date")
         save_daily_location_cache(cache_path, labels_chunk)
         daily_frames.append(labels_chunk)
@@ -338,8 +382,9 @@ def fetch_labels_openaq(
         if stations
         else _empty_stations()
     )
-    if daily_frames:
-        labels_df = pd.concat(daily_frames, ignore_index=True)
+    non_empty_daily = [f for f in daily_frames if f is not None and not f.empty]
+    if non_empty_daily:
+        labels_df = pd.concat(non_empty_daily, ignore_index=True)
         labels_df["date"] = pd.to_datetime(labels_df["date"]).dt.date
     else:
         labels_df = _empty_labels()

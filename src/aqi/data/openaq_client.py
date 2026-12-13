@@ -67,20 +67,35 @@ class OpenAQClient:
 
     def _request_json(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
+        backoff_sec = [2, 4, 8, 16, 32]
+        max_attempts = 6
         last_err: Exception | None = None
-        for attempt in range(self.max_retries):
+        for attempt in range(max_attempts):
             try:
                 if self.pause_sec:
                     time.sleep(self.pause_sec)
                 resp = self.session.get(url, params=params, timeout=self.timeout_sec)
-                if resp.status_code == 429:
-                    time.sleep(2 ** attempt)
-                    continue
+                if resp.status_code == 429 or resp.status_code >= 500:
+                    last_err = OpenAQError(f"OpenAQ HTTP {resp.status_code} for {url}")
+                    if attempt < max_attempts - 1:
+                        time.sleep(backoff_sec[min(attempt, len(backoff_sec) - 1)])
+                        continue
+                    raise last_err
                 resp.raise_for_status()
                 return resp.json()
+            except requests.HTTPError as exc:
+                last_err = exc
+                status = exc.response.status_code if exc.response is not None else None
+                if status in (429, None) or (status is not None and status >= 500):
+                    if attempt < max_attempts - 1:
+                        time.sleep(backoff_sec[min(attempt, len(backoff_sec) - 1)])
+                        continue
+                raise OpenAQError(f"OpenAQ request failed for {url}: {exc}") from exc
             except requests.RequestException as exc:
                 last_err = exc
-                time.sleep(1 + attempt)
+                if attempt < max_attempts - 1:
+                    time.sleep(backoff_sec[min(attempt, len(backoff_sec) - 1)])
+                    continue
         raise OpenAQError(f"OpenAQ request failed for {url}: {last_err}") from last_err
 
     def paginate(
