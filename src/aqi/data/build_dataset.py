@@ -137,7 +137,7 @@ def build_dataset(cfg: dict[str, Any], *, smoke_test: bool = False) -> BuildResu
     working = merged
     if require_ok:
         status = working.get("status", pd.Series(dtype=str))
-        bad_status = status.fillna("") != "ok"
+        bad_status = ~status.fillna("").isin(["ok", "partial"])
         drop_log.add("export_status_not_ok", int(bad_status.sum()))
         working = working.loc[~bad_status]
 

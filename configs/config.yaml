@@ -82,6 +82,7 @@ satellite:
   s5p_co_collection: COPERNICUS/S5P/OFFL/L3_CO
   s5p_aer_ai_collection: COPERNICUS/S5P/OFFL/L3_AER_AI
   composite_window_days: 3
+  composite_window_fallback_days: 3
   patch_size_px: 128
   s2_scale_m: 10
   buffer_km_s5p: 5

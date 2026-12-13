@@ -17,10 +17,11 @@ import pandas as pd
 
 from aqi.satellite.batch_tasks import start_image_export_tasks, wait_for_tasks
 from aqi.satellite.manifest import completed_keys, empty_manifest, load_manifest, save_manifest, upsert_row
+from aqi.satellite.manifest_quality import build_manifest_row
 from aqi.satellite.dates import date_window
 from aqi.satellite.s2_patch import DEFAULT_PATCH_CRS
 from aqi.satellite.s2_composite import (
-    build_s2_composite,
+    build_s2_composite_with_window_fallback,
     patch_region,
     reduce_region_mean,
     reproject_for_patch,
@@ -56,6 +57,7 @@ def export_station_day(
 ) -> dict[str, Any]:
     sat = cfg["satellite"]
     window = int(sat["composite_window_days"])
+    fallback_extra = int(sat.get("composite_window_fallback_days", 0))
     patch_size = int(sat["patch_size_px"])
     scale_m = float(sat.get("s2_scale_m", 10))
     buffer_km = float(sat["buffer_km_s5p"])
@@ -63,19 +65,19 @@ def export_station_day(
     max_retries = int(sat.get("max_retries", 5))
 
     day = datetime.strptime(str(row["date"])[:10], "%Y-%m-%d").date()
-    d_from, d_to = date_window(day, window)
     lon, lat = float(row["lon"]), float(row["lat"])
     station_id = int(row["station_id"])
     patch_crs = str(sat.get("patch_crs", DEFAULT_PATCH_CRS))
     point = ee.Geometry.Point([lon, lat])
     region = patch_region(point, patch_size, scale_m, crs=patch_crs)
 
-    composite, _, cloud_frac_img = build_s2_composite(
+    composite, _, cloud_frac_img, (d_from, d_to) = build_s2_composite_with_window_fallback(
         sat["sentinel2_collection"],
         point,
-        d_from,
-        d_to,
+        day,
+        window,
         bands,
+        fallback_extra_days=fallback_extra,
     )
     composite = reproject_for_patch(composite, scale_m, crs=patch_crs)
     cloud_frac_img = reproject_for_patch(cloud_frac_img, scale_m, crs=patch_crs)
@@ -117,26 +119,29 @@ def export_station_day(
         max_retries=max_retries,
     )
     s5p = s5p_scalars(sat, point, buffer_km, str(row["date"])[:10], max_retries=max_retries)
-    s5p_errors = s5p.get("s5p_errors") or {}
-    error_note = ""
-    if isinstance(s5p_errors, dict) and s5p_errors:
-        error_note = "s5p: " + "; ".join(f"{k}={v}" for k, v in s5p_errors.items())
+    s5p_errors = s5p.get("s5p_errors") if isinstance(s5p.get("s5p_errors"), dict) else {}
+    err_parts: list[str] = []
+    if fallback_extra and date_window(day, window) != (d_from, d_to):
+        err_parts.append(f"s2_window_expanded:{window}+{fallback_extra}d")
+    if s5p_errors:
+        err_parts.append("s5p: " + "; ".join(f"{k}={v}" for k, v in s5p_errors.items()))
 
-    return {
-        "station_id": station_id,
-        "date": str(row["date"])[:10],
-        "status": "ok",
-        "patch_path": str(patch_path),
-        "aod_047": aod["aod_047"],
-        "aod_055": aod["aod_055"],
-        "s5p_no2": s5p["s5p_no2"],
-        "s5p_co": s5p["s5p_co"],
-        "s5p_aer_ai": s5p["s5p_aer_ai"],
-        "s5p_valid_fraction": s5p["s5p_valid_fraction"],
-        "cloud_fraction": cloud_fraction_val,
-        "valid_fraction": valid_fraction,
-        "error": error_note[:500],
-    }
+    return build_manifest_row(
+        station_id=station_id,
+        date=str(row["date"])[:10],
+        patch_path=str(patch_path),
+        patch_saved=True,
+        aod_047=aod["aod_047"],
+        aod_055=aod["aod_055"],
+        s5p_no2=s5p["s5p_no2"],
+        s5p_co=s5p["s5p_co"],
+        s5p_aer_ai=s5p["s5p_aer_ai"],
+        s5p_valid_fraction=s5p["s5p_valid_fraction"],
+        cloud_fraction=cloud_fraction_val,
+        valid_fraction=valid_fraction,
+        error="; ".join(err_parts),
+        s5p_errors=s5p_errors,
+    )
 
 
 def run_exports(
@@ -174,6 +179,24 @@ def run_exports(
             continue
         pending_rows.append(row)
 
+    def _failed_row(key: tuple[int, str], exc: str) -> dict[str, Any]:
+        return build_manifest_row(
+            station_id=key[0],
+            date=key[1],
+            patch_path="",
+            patch_saved=False,
+            aod_047=None,
+            aod_055=None,
+            s5p_no2=None,
+            s5p_co=None,
+            s5p_aer_ai=None,
+            s5p_valid_fraction=None,
+            cloud_fraction=None,
+            valid_fraction=None,
+            error=exc[:500],
+            s5p_errors=None,
+        )
+
     def _run_one(row: pd.Series) -> dict[str, Any]:
         key = (int(row["station_id"]), str(row["date"])[:10])
         try:
@@ -192,21 +215,7 @@ def run_exports(
                     f"\n--- Stage 2 export failure station_id={key[0]} date={key[1]} ---\n{tb}",
                     file=sys.stderr,
                 )
-            return {
-                "station_id": key[0],
-                "date": key[1],
-                "status": "failed",
-                "patch_path": "",
-                "aod_047": None,
-                "aod_055": None,
-                "s5p_no2": None,
-                "s5p_co": None,
-                "s5p_aer_ai": None,
-                "s5p_valid_fraction": None,
-                "cloud_fraction": None,
-                "valid_fraction": None,
-                "error": str(exc)[:500],
-            }
+            return _failed_row(key, str(exc))
 
     nonlocal_manifest = manifest
 

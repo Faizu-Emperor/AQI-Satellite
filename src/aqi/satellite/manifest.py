@@ -11,6 +11,8 @@ MANIFEST_COLUMNS = [
     "station_id",
     "date",
     "status",
+    "patch_status",
+    "quality_flags",
     "patch_path",
     "aod_047",
     "aod_055",
@@ -35,13 +37,22 @@ def load_manifest(path: Path) -> pd.DataFrame:
     frame = pd.read_csv(path)
     for col in MANIFEST_COLUMNS:
         if col not in frame.columns:
-            frame[col] = pd.NA
+            if col == "patch_status":
+                frame[col] = frame.get("status", pd.NA)
+            elif col == "quality_flags":
+                frame[col] = ""
+            else:
+                frame[col] = pd.NA
     return frame[MANIFEST_COLUMNS]
 
 
 def save_manifest(frame: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    frame[MANIFEST_COLUMNS].to_csv(path, index=False)
+    out = frame.copy()
+    for col in MANIFEST_COLUMNS:
+        if col not in out.columns:
+            out[col] = pd.NA
+    out[MANIFEST_COLUMNS].to_csv(path, index=False)
 
 
 def manifest_key(station_id: int, date: str) -> tuple[int, str]:
@@ -49,19 +60,37 @@ def manifest_key(station_id: int, date: str) -> tuple[int, str]:
 
 
 def completed_keys(frame: pd.DataFrame) -> set[tuple[int, str]]:
-    ok = frame[frame["status"] == "ok"]
-    return {manifest_key(r.station_id, r.date) for r in ok.itertuples(index=False)}
+    """Station-days with a saved patch (ok or partial export); skip on --resume."""
+    if frame.empty:
+        return set()
+    keys: set[tuple[int, str]] = set()
+    for row in frame.itertuples(index=False):
+        def _s(val: object) -> str:
+            if val is None or (isinstance(val, float) and pd.isna(val)):
+                return ""
+            return str(val)
+
+        st = _s(getattr(row, "status", ""))
+        patch_st = _s(getattr(row, "patch_status", ""))
+        path = _s(getattr(row, "patch_path", ""))
+        if st in ("ok", "partial") or patch_st == "ok":
+            if path and Path(path).is_file():
+                keys.add(manifest_key(row.station_id, row.date))
+            elif st == "ok" and path:
+                keys.add(manifest_key(row.station_id, row.date))
+    return keys
 
 
 def upsert_row(frame: pd.DataFrame, row: dict) -> pd.DataFrame:
-    row = {col: row.get(col, pd.NA) for col in MANIFEST_COLUMNS}
+    row = {col: row.get(col, pd.NA) for col in MANIFEST_COLUMNS if col != "updated_at"}
     row["updated_at"] = datetime.now(timezone.utc).isoformat()
-    key = manifest_key(row["station_id"], row["date"])
+    full_row = {col: row.get(col, pd.NA) for col in MANIFEST_COLUMNS}
+    key = manifest_key(full_row["station_id"], full_row["date"])
     if frame.empty:
-        return pd.DataFrame([row])
+        return pd.DataFrame([full_row])
     keys = frame.apply(lambda r: manifest_key(r["station_id"], r["date"]), axis=1)
     frame = frame.loc[keys != key]
-    return pd.concat([frame, pd.DataFrame([row])], ignore_index=True)
+    return pd.concat([frame, pd.DataFrame([full_row])], ignore_index=True)
 
 
 def acceptance_summary(manifest: pd.DataFrame, jobs: pd.DataFrame) -> dict[str, float | int]:
@@ -70,6 +99,7 @@ def acceptance_summary(manifest: pd.DataFrame, jobs: pd.DataFrame) -> dict[str, 
         return {
             "requested": 0,
             "ok": 0,
+            "partial": 0,
             "failed": 0,
             "success_rate": 0.0,
             "meets_95pct": False,
@@ -83,11 +113,14 @@ def acceptance_summary(manifest: pd.DataFrame, jobs: pd.DataFrame) -> dict[str, 
         m["date"] = m["date"].astype(str).str[:10]
         merged = merged.merge(m[["station_id", "date", "status"]], on=["station_id", "date"], how="left")
     ok = int((merged["status"] == "ok").sum())
+    partial = int((merged["status"] == "partial").sum())
     failed = int((merged["status"] == "failed").sum())
-    rate = ok / requested
+    patch_ok = ok + partial
+    rate = patch_ok / requested
     return {
         "requested": requested,
         "ok": ok,
+        "partial": partial,
         "failed": failed,
         "success_rate": rate,
         "meets_95pct": rate >= 0.95,

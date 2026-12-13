@@ -7,6 +7,7 @@ from aqi.satellite.s5p_l3 import (
     S5P_CO_BAND,
     S5P_NO2_BAND,
     S5P_PRODUCT_SPECS,
+    S5P_VALID_MASK_BAND,
     aggregate_s5p_valid_fraction,
     parse_mask_valid_fraction,
     parse_reduce_mean,
@@ -18,6 +19,8 @@ def test_scalars_module_never_selects_qa_value():
     text = Path("src/aqi/satellite/scalars.py").read_text(encoding="utf-8")
     assert 'select("qa_value"' not in text
     assert "qa_band" not in text
+    assert "_valid_mask" not in text
+    assert S5P_VALID_MASK_BAND == "valid_mask"
 
 
 def test_s5p_product_specs_match_l3_bands():
@@ -38,7 +41,7 @@ def test_parse_reduce_mean_handles_null_stats():
 
 
 def test_parse_mask_valid_fraction_from_native_mask_stats():
-    assert parse_mask_valid_fraction({"_valid_mask": 0.42}) == 0.42
+    assert parse_mask_valid_fraction({S5P_VALID_MASK_BAND: 0.42}) == 0.42
     assert parse_mask_valid_fraction({}) is None
 
 

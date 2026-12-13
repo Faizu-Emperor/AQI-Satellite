@@ -9,6 +9,7 @@ import ee
 
 from aqi.satellite.s5p_l3 import (
     S5P_PRODUCT_SPECS,
+    S5P_VALID_MASK_BAND,
     aggregate_s5p_valid_fraction,
     parse_mask_valid_fraction,
     parse_reduce_mean,
@@ -36,7 +37,7 @@ def _reduce_region_stats(
         except ee.EEException as exc:
             last_err = exc
             msg = str(exc).lower()
-            if "quota" in msg or "rate" in msg or "too many" in msg:
+            if "quota" in msg or "rate" in msg or "too many" in msg or "timed out" in msg:
                 time.sleep(2 ** attempt)
                 continue
             raise
@@ -106,10 +107,10 @@ def _s5p_l3_daily(
         return None, None, f"band {band!r} not found (have {band_names})"
 
     band_img = img.select(data_band)
-    mask_img = band_img.mask().rename("_valid_mask")
+    mask_img = band_img.mask().rename(S5P_VALID_MASK_BAND)
     try:
         stats_mask = _reduce_region_stats(mask_img, region, scale=scale, max_retries=max_retries)
-        valid_fraction = parse_mask_valid_fraction(stats_mask, "_valid_mask")
+        valid_fraction = parse_mask_valid_fraction(stats_mask, S5P_VALID_MASK_BAND)
         stats_val = _reduce_region_stats(band_img, region, scale=scale, max_retries=max_retries)
         value = parse_reduce_mean(stats_val, data_band)
         return value, valid_fraction, None
@@ -140,7 +141,7 @@ def _fetch_s5p_product(
         except ee.EEException as exc:
             msg = str(exc).lower()
             last_err = str(exc)
-            if "quota" in msg or "rate" in msg or "too many" in msg:
+            if "quota" in msg or "rate" in msg or "too many" in msg or "timed out" in msg:
                 time.sleep(2 ** attempt)
                 continue
             return None, None, str(exc)

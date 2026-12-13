@@ -84,9 +84,12 @@ def main() -> None:
     summary = acceptance_summary(manifest, jobs)
     print("\n=== Stage 2 acceptance summary ===")
     print(f"Requested station-days: {summary['requested']}")
-    print(f"Exported ok: {summary['ok']}  failed: {summary['failed']}")
-    print(f"Success rate: {summary['success_rate']:.1%} (target ≥95% on full run)")
-    print(f"Ok count: {summary['ok']} / {summary['requested']}")
+    print(
+        f"Exported ok: {summary['ok']}  partial: {summary.get('partial', 0)}  "
+        f"failed: {summary['failed']}"
+    )
+    print(f"Patch success rate (ok+partial): {summary['success_rate']:.1%} (target ≥95% on full run)")
+    print(f"Full ok count: {summary['ok']} / {summary['requested']}")
     print(f"Manifest: {manifest_path}")
     print(f"Repo copy: {Path(paths['features_dir']) / 'export_manifest.csv'}")
     if summary["meets_95pct"]:

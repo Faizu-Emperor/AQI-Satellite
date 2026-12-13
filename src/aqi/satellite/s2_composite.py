@@ -74,6 +74,31 @@ def build_s2_composite(
     return composite, collection, cloud_frac_img
 
 
+def build_s2_composite_with_window_fallback(
+    collection_id: str,
+    point: ee.Geometry,
+    day,
+    window_days: int,
+    bands: list[str],
+    *,
+    fallback_extra_days: int = 0,
+) -> tuple[ee.Image, ee.ImageCollection, ee.Image, tuple[str, str]]:
+    """Try composite window; optionally widen once when no scenes (no fabricated data)."""
+    from aqi.satellite.dates import date_window
+
+    d_from, d_to = date_window(day, window_days)
+    try:
+        comp, col, cf = build_s2_composite(collection_id, point, d_from, d_to, bands)
+        return comp, col, cf, (d_from, d_to)
+    except RuntimeError as exc:
+        if fallback_extra_days <= 0 or "No Sentinel-2 scenes" not in str(exc):
+            raise
+        wide = window_days + fallback_extra_days
+        d_from, d_to = date_window(day, wide)
+        comp, col, cf = build_s2_composite(collection_id, point, d_from, d_to, bands)
+        return comp, col, cf, (d_from, d_to)
+
+
 def patch_region(
     point: ee.Geometry,
     patch_size_px: int,
@@ -147,7 +172,7 @@ def sample_patch_array(
         except ee.EEException as exc:
             last_err = exc
             msg = str(exc).lower()
-            if "quota" in msg or "rate" in msg or "too many" in msg:
+            if "quota" in msg or "rate" in msg or "too many" in msg or "timed out" in msg:
                 time.sleep(2 ** attempt)
                 continue
             raise

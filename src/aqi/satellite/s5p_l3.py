@@ -6,6 +6,11 @@ S5P_NO2_BAND = "tropospheric_NO2_column_number_density"
 S5P_CO_BAND = "CO_column_number_density"
 S5P_AER_AI_BAND = "absorbing_aerosol_index"
 
+# Earth Engine band names must match [a-zA-Z_][a-zA-Z0-9_]* (no leading underscore).
+S5P_VALID_MASK_BAND = "valid_mask"
+
+S5P_SCALAR_KEYS = ("s5p_no2", "s5p_co", "s5p_aer_ai")
+
 S5P_PRODUCT_SPECS: list[tuple[str, str, str]] = [
     ("s5p_no2", "s5p_no2_collection", S5P_NO2_BAND),
     ("s5p_co", "s5p_co_collection", S5P_CO_BAND),
@@ -25,7 +30,10 @@ def parse_reduce_mean(stats: dict | None, band: str) -> float | None:
     return float(stats[band])
 
 
-def parse_mask_valid_fraction(stats: dict | None, mask_band: str = "_valid_mask") -> float | None:
+def parse_mask_valid_fraction(
+    stats: dict | None,
+    mask_band: str = S5P_VALID_MASK_BAND,
+) -> float | None:
     if not stats or mask_band not in stats or stats[mask_band] is None:
         return None
     return float(stats[mask_band])
@@ -36,3 +44,20 @@ def aggregate_s5p_valid_fraction(per_product: list[float | None]) -> float | Non
     if not valid:
         return None
     return float(sum(valid) / len(valid))
+
+
+def s5p_values_missing(no2: object, co: object, aer: object) -> bool:
+    """True when all three S5P scalars are absent (None/NaN)."""
+    import math
+
+    def _missing(v: object) -> bool:
+        if v is None:
+            return True
+        try:
+            if isinstance(v, float) and math.isnan(v):
+                return True
+        except TypeError:
+            pass
+        return False
+
+    return _missing(no2) and _missing(co) and _missing(aer)
