@@ -139,7 +139,7 @@ splits:
 training:
   image_backbone: efficientnet_b0
   batch_size: 32
-  max_epochs: 20
+  max_epochs: 30
   learning_rate_heads: 1.0e-3
   learning_rate_backbone: 1.0e-4
   weight_decay: 1.0e-4
@@ -159,7 +159,7 @@ image_only:
 
 ablations:
   seeds: [42]
-  strict_folds: [0]
+  strict_folds: [0, 1, 2, 3, 4]
   manifest_file: ablations_manifest.csv
   include_missing_indicators: true
   feature_groups:
@@ -202,7 +202,7 @@ fusion:
   modality_dropout_p: 0.1
   strict_folds: [0, 1, 2, 3, 4]
   include_temporal_holdout: true
-  seeds: [42]
+  seeds: [42, 7, 123]
   smoke_protocol: temporal_holdout
 
 baselines:
@@ -215,7 +215,7 @@ optuna:
   lgb_n_trials: 30
   xgboost_study_name: delhi_aqi_xgboost
   lightgbm_study_name: delhi_aqi_lightgbm
-  fusion_n_trials: 25
+  fusion_n_trials: 10
   fusion_study_name: delhi_aqi_fusion
   fusion_short_epochs: 5
   fusion_tune_fold: 0
@@ -224,7 +224,7 @@ optuna:
   backbone_choices: [efficientnet_b0, resnet18]
 
 ensemble:
-  n_seeds: 1
+  n_seeds: 3
   blend_with_xgb: true
   strict_folds: [0, 1, 2, 3, 4]
   blend_grid_step: 0.05
@@ -248,7 +248,7 @@ evaluation:
 
 export:
   fold: 0
-  seeds: [42]
+  seeds: [42, 7, 123]
   export_onnx: false
 
 inference:
