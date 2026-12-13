@@ -8,7 +8,7 @@ from typing import Any
 
 import pandas as pd
 
-from aqi.satellite.manifest import load_manifest, manifest_key, save_manifest, upsert_row
+from aqi.satellite.manifest import manifest_key, upsert_row
 from aqi.satellite.manifest_quality import manifest_needs_s5p_repair, merge_s5p_repair_row
 from aqi.satellite.s5p_l3 import s5p_values_missing
 from aqi.satellite.scalars import s5p_scalars
