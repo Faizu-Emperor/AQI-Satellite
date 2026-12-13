@@ -1,0 +1,19 @@
+{
+  "weights": {
+    "fusion_mean": 0.5,
+    "xgboost": 0.35000000000000003,
+    "lightgbm": 0.14999999999999997
+  },
+  "oof_rmse": {
+    "fusion_mean": 35.363460085358284,
+    "xgboost": 35.20335479515175,
+    "lightgbm": 35.41761114157825,
+    "blend": 32.08053626830497
+  },
+  "strict_test_pooled": {
+    "best_single_model": "xgboost",
+    "best_single_rmse": 35.543048767799405,
+    "blend_rmse": 35.071051148892,
+    "blend_beats_best_single": true
+  }
+}

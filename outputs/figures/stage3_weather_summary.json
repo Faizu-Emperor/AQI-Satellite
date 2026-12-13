@@ -1,0 +1,16 @@
+{
+  "rows": 12910,
+  "nan_fraction": {
+    "t2m": 0.0,
+    "dewpoint": 0.0,
+    "rh": 0.0,
+    "wind_speed": 0.0,
+    "wind_dir_sin": 0.0,
+    "wind_dir_cos": 0.0,
+    "surface_pressure": 0.0,
+    "precipitation": 0.0,
+    "blh": 1.0
+  },
+  "output": "/content/aqi-satellite/data/features/weather.csv",
+  "figure": "/content/aqi-satellite/outputs/figures/weather_feature_distributions.png"
+}

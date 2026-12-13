@@ -1,0 +1,148 @@
+{
+  "format_version": 1,
+  "project": "aqi-satellite",
+  "region": "Delhi-NCR",
+  "git_hash": "2cb3ebcb72e89206b9e0b1d277f85c6573b7f34c",
+  "training_date_range": {
+    "start": "2025-12-01",
+    "end": "2026-11-30"
+  },
+  "export_protocol": "leave_station_out",
+  "export_fold": 0,
+  "seeds": [
+    42,
+    7,
+    123
+  ],
+  "feature_cols": [
+    "aod_047",
+    "aod_047_missing",
+    "aod_055",
+    "aod_055_missing",
+    "cloud_fraction",
+    "dewpoint",
+    "doy_cos",
+    "doy_sin",
+    "month",
+    "precipitation",
+    "rh",
+    "s5p_aer_ai",
+    "s5p_aer_ai_missing",
+    "s5p_co",
+    "s5p_co_missing",
+    "s5p_no2",
+    "s5p_no2_missing",
+    "s5p_valid_fraction",
+    "stubble_season",
+    "surface_pressure",
+    "t2m",
+    "valid_fraction",
+    "weekday",
+    "wind_dir_cos",
+    "wind_dir_sin",
+    "wind_speed"
+  ],
+  "band_order": [
+    "B4",
+    "B3",
+    "B2",
+    "B8",
+    "B11",
+    "aod_047",
+    "aod_055",
+    "s5p_no2",
+    "s5p_co",
+    "s5p_aer_ai"
+  ],
+  "band_mean": [
+    1233.1883544921875,
+    1149.4923095703125,
+    902.07666015625,
+    2254.286376953125,
+    2111.762939453125
+  ],
+  "band_std": [
+    676.3095703125,
+    597.175048828125,
+    601.0202026367188,
+    738.87353515625,
+    674.1159057617188
+  ],
+  "cpcb_breakpoints": [
+    [
+      0.0,
+      30.0,
+      "Good"
+    ],
+    [
+      31.0,
+      60.0,
+      "Satisfactory"
+    ],
+    [
+      61.0,
+      90.0,
+      "Moderate"
+    ],
+    [
+      91.0,
+      120.0,
+      "Poor"
+    ],
+    [
+      121.0,
+      250.0,
+      "Very Poor"
+    ]
+  ],
+  "blend_weights": {
+    "fusion_mean": 0.5,
+    "xgboost": 0.35000000000000003,
+    "lightgbm": 0.14999999999999997
+  },
+  "model_files": {
+    "fusion_pt": "fusion_final.pt",
+    "xgb_json": "xgb_final.json",
+    "lgb_txt": "lgb_final.txt",
+    "scaler_pkl": "scaler.pkl"
+  },
+  "headline_metrics_strict_blend": {
+    "rmse": 35.071051148892,
+    "mae": 23.331885504211247,
+    "r2": 0.7420079054206448,
+    "pearson_r": 0.8618202408587274,
+    "category_accuracy": 0.5567522783761392,
+    "n": 1207
+  },
+  "tree_imputer": {
+    "strategy": "median",
+    "statistics": [
+      600.2823248196181,
+      0.0,
+      462.6705989110709,
+      0.0,
+      0.0,
+      15.323660786946618,
+      -0.0290250133219752,
+      0.1030313790431787,
+      6.0,
+      0.0020205974529119,
+      60.25920199807023,
+      0.4155117069953404,
+      0.0,
+      0.038819530233501445,
+      0.0,
+      0.00010411059403839999,
+      0.0,
+      1.0,
+      0.0,
+      98392.88037109376,
+      25.435469563802087,
+      1.0,
+      4.0,
+      -0.4723031260400245,
+      0.75580207229129,
+      1.9738503040551256
+    ]
+  }
+}
