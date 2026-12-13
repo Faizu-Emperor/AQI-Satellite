@@ -51,7 +51,7 @@ secrets:
 openaq:
   source: archive
   api_fallback: false
-  max_locations: null
+  max_locations: 40
   archive_workers: 8
   archive_cache_subdir: cache/archive
   base_url: https://api.openaq.org/v3
@@ -137,7 +137,7 @@ splits:
 training:
   image_backbone: efficientnet_b0
   batch_size: 32
-  max_epochs: 30
+  max_epochs: 20
   learning_rate_heads: 1.0e-3
   learning_rate_backbone: 1.0e-4
   weight_decay: 1.0e-4
@@ -157,7 +157,7 @@ image_only:
 
 ablations:
   seeds: [42]
-  strict_folds: [0, 1, 2, 3, 4]
+  strict_folds: [0]
   manifest_file: ablations_manifest.csv
   include_missing_indicators: true
   feature_groups:
@@ -198,8 +198,8 @@ fusion:
   no2_loss_weight: 0.3
   aqi_loss_weight: 0.2
   modality_dropout_p: 0.1
-  strict_folds: [0, 1, 2, 3, 4]
-  include_temporal_holdout: true
+  strict_folds: [0]
+  include_temporal_holdout: false
   seeds: [42]
   smoke_protocol: temporal_holdout
 
@@ -224,7 +224,7 @@ optuna:
 ensemble:
   n_seeds: 1
   blend_with_xgb: true
-  strict_folds: [0, 1, 2, 3, 4]
+  strict_folds: [0]
   blend_grid_step: 0.05
 
 evaluation:
