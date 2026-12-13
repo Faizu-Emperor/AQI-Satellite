@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+import math
 import time
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 from aqi.weather.blh import load_or_fetch_blh_station
 from aqi.weather.calendar import add_calendar_columns
@@ -55,22 +59,32 @@ def run_weather_fetch(
         "station_id"
     )
 
+    fetch_blh = bool(weather_cfg.get("fetch_blh", True))
     blh_by_station: dict[int, dict[str, float]] = {}
     blh_source_by_station: dict[int, str] = {}
     for row in stations_unique.itertuples(index=False):
-        values, src = load_or_fetch_blh_station(
-            int(row.station_id),
-            float(row.lat),
-            float(row.lon),
-            str(date_start)[:10],
-            str(date_end)[:10],
-            weather_cfg,
-            cache_root / "blh",
-            cds_key,
-            resume=resume,
-        )
-        blh_by_station[int(row.station_id)] = values
-        blh_source_by_station[int(row.station_id)] = src
+        sid = int(row.station_id)
+        if not fetch_blh:
+            blh_by_station[sid] = {}
+            blh_source_by_station[sid] = "skipped"
+            continue
+        try:
+            values, src = load_or_fetch_blh_station(
+                sid,
+                float(row.lat),
+                float(row.lon),
+                str(date_start)[:10],
+                str(date_end)[:10],
+                weather_cfg,
+                cache_root / "blh",
+                cds_key,
+                resume=resume,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("BLH fetch failed station_id=%s: %s", sid, exc, exc_info=True)
+            values, src = {}, "missing"
+        blh_by_station[sid] = values
+        blh_source_by_station[sid] = src
         time.sleep(pause)
 
     era5_by_date: dict[str, dict[str, dict[str, float]]] = {}
@@ -91,8 +105,15 @@ def run_weather_fetch(
         day = str(job.date)[:10]
         raw = era5_by_date.get(day, {}).get(str(sid), {})
         blh_map = blh_by_station.get(sid, {})
-        blh = blh_map.get(day)
         blh_src = blh_source_by_station.get(sid, "open_meteo")
+        if blh_src in ("skipped", "missing"):
+            blh = math.nan
+        else:
+            blh = blh_map.get(day)
+            if blh is None:
+                blh = math.nan
+                if blh_src not in ("skipped", "missing"):
+                    blh_src = "missing"
         row = {
             "station_id": sid,
             "date": day,

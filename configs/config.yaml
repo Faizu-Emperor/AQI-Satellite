@@ -115,6 +115,7 @@ weather:
     - surface_pressure
     - total_precipitation_sum
   era5_scale_m: 11132
+  fetch_blh: false
   blh_source: cds_era5_single_levels
   open_meteo_fallback: true
   open_meteo_archive_url: https://archive-api.open-meteo.com/v1/archive

@@ -56,6 +56,31 @@ def main() -> None:
     jobs = load_export_jobs(cfg)
     if args.smoke_test:
         jobs = jobs.head(3)
+        show = manifest.merge(jobs[["station_id", "date"]], on=["station_id", "date"], how="right")
+        cols = [
+            "station_id",
+            "date",
+            "status",
+            "valid_fraction",
+            "cloud_fraction",
+            "aod_047",
+            "aod_055",
+            "s5p_no2",
+            "s5p_co",
+            "s5p_aer_ai",
+            "s5p_valid_fraction",
+            "patch_path",
+            "error",
+        ]
+        cols = [c for c in cols if c in show.columns]
+        print("\n=== Smoke manifest (3 rows) ===")
+        print(show[cols].to_string(index=False))
+        import numpy as np
+
+        for _, r in show.iterrows():
+            if r.get("status") == "ok" and r.get("patch_path"):
+                arr = np.load(r["patch_path"])
+                print(f"  patch shape {r['station_id']} {r['date']}: {tuple(arr.shape)}")
     summary = acceptance_summary(manifest, jobs)
     print("\n=== Stage 2 acceptance summary ===")
     print(f"Requested station-days: {summary['requested']}")
@@ -67,6 +92,11 @@ def main() -> None:
         print("✓ Meets 95% export target for this run set.")
     else:
         print("✗ Below 95% for this run set — re-run with --resume after fixing errors.")
+        failed = manifest[manifest["status"] != "ok"].head(3)
+        if not failed.empty and "error" in failed.columns:
+            print("\nFirst manifest errors (see stderr above for full tracebacks):")
+            for _, r in failed.iterrows():
+                print(f"  station_id={r['station_id']} date={r['date']}: {r['error']}")
 
 
 if __name__ == "__main__":

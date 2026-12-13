@@ -16,4 +16,7 @@ matplotlib>=3.8
 seaborn>=0.13
 tqdm>=4.66
 cdsapi>=0.6
+xarray>=2023.1
+netCDF4>=1.6
+h5netcdf>=1.2
 opencv-python-headless>=4.8

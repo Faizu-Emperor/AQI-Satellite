@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -16,9 +18,12 @@ import pandas as pd
 from aqi.satellite.batch_tasks import start_image_export_tasks, wait_for_tasks
 from aqi.satellite.manifest import completed_keys, empty_manifest, load_manifest, save_manifest, upsert_row
 from aqi.satellite.dates import date_window
+from aqi.satellite.s2_patch import DEFAULT_PATCH_CRS
 from aqi.satellite.s2_composite import (
     build_s2_composite,
     patch_region,
+    reduce_region_mean,
+    reproject_for_patch,
     sample_patch_array,
     stack_bands,
 )
@@ -61,8 +66,9 @@ def export_station_day(
     d_from, d_to = date_window(day, window)
     lon, lat = float(row["lon"]), float(row["lat"])
     station_id = int(row["station_id"])
+    patch_crs = str(sat.get("patch_crs", DEFAULT_PATCH_CRS))
     point = ee.Geometry.Point([lon, lat])
-    region = patch_region(point, patch_size, scale_m)
+    region = patch_region(point, patch_size, scale_m, crs=patch_crs)
 
     composite, _, cloud_frac_img = build_s2_composite(
         sat["sentinel2_collection"],
@@ -71,16 +77,20 @@ def export_station_day(
         d_to,
         bands,
     )
+    composite = reproject_for_patch(composite, scale_m, crs=patch_crs)
+    cloud_frac_img = reproject_for_patch(cloud_frac_img, scale_m, crs=patch_crs)
 
-    cloud_fraction = cloud_frac_img.reduceRegion(
-        reducer=ee.Reducer.mean(),
-        geometry=region,
-        scale=scale_m,
-        maxPixels=int(1e9),
-    ).get("cloud_fraction")
-    cloud_fraction_val = float(ee.Number(cloud_fraction).getInfo())
+    cloud_fraction_val = reduce_region_mean(
+        cloud_frac_img, region, "cloud_fraction", scale=scale_m
+    )
 
-    patch_sample = sample_patch_array(composite, region, bands, max_retries=max_retries)
+    patch_sample = sample_patch_array(
+        composite,
+        region,
+        bands,
+        patch_size_px=patch_size,
+        max_retries=max_retries,
+    )
     patch_arr = stack_bands(patch_sample["arrays"], bands)
     valid_fraction = float(patch_sample["valid_fraction"])
 
@@ -151,6 +161,7 @@ def run_exports(
     geotiff_lock = threading.Lock()
     manifest_lock = threading.Lock()
     completed_since_save = 0
+    failure_print_lock = threading.Lock()
 
     pending_rows: list[pd.Series] = []
     for _, row in jobs.iterrows():
@@ -171,6 +182,12 @@ def run_exports(
                 geotiff_lock=geotiff_lock,
             )
         except Exception as exc:  # noqa: BLE001
+            tb = traceback.format_exc()
+            with failure_print_lock:
+                print(
+                    f"\n--- Stage 2 export failure station_id={key[0]} date={key[1]} ---\n{tb}",
+                    file=sys.stderr,
+                )
             return {
                 "station_id": key[0],
                 "date": key[1],

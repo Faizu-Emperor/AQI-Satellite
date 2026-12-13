@@ -7,15 +7,12 @@ from typing import Any
 import ee
 import numpy as np
 
+from aqi.satellite.s2_bands import resolve_s2_select_bands
+from aqi.satellite.s2_patch import DEFAULT_PATCH_CRS, fit_patch_2d, sample_rectangle_band_dict
 
-def mask_s2_sr(image: ee.Image) -> ee.Image:
-    """Cloud/shadow/cirrus mask using QA60 + SCL (harmonized L2A)."""
-    qa = image.select("QA60")
-    cloud_bit = 1 << 10
-    cirrus_bit = 1 << 11
-    qa_ok = qa.bitwiseAnd(cloud_bit).eq(0).And(qa.bitwiseAnd(cirrus_bit).eq(0))
-    scl = image.select("SCL")
-    scl_ok = (
+
+def _scl_clear_mask(scl: ee.Image) -> ee.Image:
+    return (
         scl.neq(0)
         .And(scl.neq(1))
         .And(scl.neq(3))
@@ -24,7 +21,20 @@ def mask_s2_sr(image: ee.Image) -> ee.Image:
         .And(scl.neq(10))
         .And(scl.neq(11))
     )
-    return image.updateMask(qa_ok.And(scl_ok))
+
+
+def mask_s2_sr(image: ee.Image) -> ee.Image:
+    """Cloud mask: QA60+cirrus when QA60 exists; otherwise SCL-only (recent L2A)."""
+    scl = image.select("SCL")
+    scl_ok = _scl_clear_mask(scl)
+    has_qa60 = image.bandNames().contains("QA60")
+    qa = image.select("QA60")
+    cloud_bit = 1 << 10
+    cirrus_bit = 1 << 11
+    qa_ok = qa.bitwiseAnd(cloud_bit).eq(0).And(qa.bitwiseAnd(cirrus_bit).eq(0))
+    mask_with_qa = image.updateMask(qa_ok.And(scl_ok))
+    mask_scl_only = image.updateMask(scl_ok)
+    return ee.Image(ee.Algorithms.If(has_qa60, mask_with_qa, mask_scl_only))
 
 
 def s2_cloud_fraction(collection: ee.ImageCollection) -> ee.Image:
@@ -44,21 +54,60 @@ def build_s2_composite(
     date_to: str,
     bands: list[str],
 ) -> tuple[ee.Image, ee.ImageCollection, ee.Image]:
-    collection = (
+    base = (
         ee.ImageCollection(collection_id)
         .filterBounds(point)
         .filterDate(date_from, date_to)
-        .select(bands + ["SCL", "QA60"])
     )
+    n_scenes = int(base.size().getInfo())
+    if n_scenes == 0:
+        raise RuntimeError(
+            f"No Sentinel-2 scenes in composite window [{date_from}, {date_to}) "
+            f"(collection={collection_id}; adjust dates or window)"
+        )
+    first_band_names = base.first().bandNames().getInfo()
+    select_bands = resolve_s2_select_bands(bands, first_band_names)
+    collection = base.select(select_bands)
     cloud_frac_img = s2_cloud_fraction(collection.select("SCL"))
     masked = collection.map(mask_s2_sr)
     composite = masked.select(bands).median()
     return composite, collection, cloud_frac_img
 
 
-def patch_region(point: ee.Geometry, patch_size_px: int, scale_m: float) -> ee.Geometry:
-    radius_m = patch_size_px * scale_m / 2.0
-    return point.buffer(radius_m).bounds()
+def patch_region(
+    point: ee.Geometry,
+    patch_size_px: int,
+    scale_m: float,
+    crs: str = DEFAULT_PATCH_CRS,
+) -> ee.Geometry:
+    """Square patch bounds in projected CRS (meters), sized for patch_size_px at scale_m."""
+    half_extent_m = patch_size_px * scale_m / 2.0
+    pt_proj = point.transform(crs, 1.0)
+    return pt_proj.buffer(half_extent_m).bounds()
+
+
+def reproject_for_patch(image: ee.Image, scale_m: float, crs: str = DEFAULT_PATCH_CRS) -> ee.Image:
+    return image.reproject(crs=crs, scale=scale_m)
+
+
+def reduce_region_mean(
+    image: ee.Image,
+    geometry: ee.Geometry,
+    band: str,
+    *,
+    scale: float,
+    max_pixels: int = int(1e9),
+) -> float | None:
+    """Client-side mean reduce; returns None when EE has no valid pixels."""
+    stats = image.select(band).reduceRegion(
+        reducer=ee.Reducer.mean(),
+        geometry=geometry,
+        scale=scale,
+        maxPixels=max_pixels,
+    ).getInfo()
+    if not stats or band not in stats or stats[band] is None:
+        return None
+    return float(stats[band])
 
 
 def sample_patch_array(
@@ -66,9 +115,10 @@ def sample_patch_array(
     region: ee.Geometry,
     bands: list[str],
     *,
+    patch_size_px: int,
     max_retries: int = 5,
 ) -> dict[str, Any]:
-    """Pull a patch via sampleRectangle with retries on EE quota errors."""
+    """Pull a reprojected patch via sampleRectangle with retries on EE quota errors."""
     import time
 
     last_err: Exception | None = None
@@ -76,15 +126,20 @@ def sample_patch_array(
     for attempt in range(max_retries):
         try:
             payload = sample.getInfo()
-            if not payload:
+            props = sample_rectangle_band_dict(payload)
+            if not props:
                 return {"arrays": {}, "valid_fraction": 0.0}
             arrays: dict[str, np.ndarray] = {}
             for band in bands:
-                if band not in payload:
+                if band not in props:
                     continue
-                arrays[band] = np.asarray(payload[band], dtype=np.float32)
+                raw = np.asarray(props[band], dtype=np.float32)
+                arrays[band] = fit_patch_2d(raw, patch_size_px, band=band)
             if not arrays:
-                return {"arrays": {}, "valid_fraction": 0.0}
+                keys = sorted(props.keys())
+                raise ValueError(
+                    f"No bands in patch sample (expected {bands}, got properties keys={keys})"
+                )
             ref = next(iter(arrays.values()))
             mask = ref > 0
             valid_fraction = float(mask.mean()) if ref.size else 0.0

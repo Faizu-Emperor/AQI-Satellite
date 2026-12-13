@@ -20,16 +20,15 @@ def _reduce_point(
     last_err: Exception | None = None
     for attempt in range(max_retries):
         try:
-            value = image.select(band).reduceRegion(
+            stats = image.select(band).reduceRegion(
                 reducer=ee.Reducer.mean(),
                 geometry=geometry,
                 scale=scale,
                 maxPixels=max_pixels,
-            ).get(band)
-            result = ee.Number(value).getInfo()
-            if result is None:
+            ).getInfo()
+            if not stats or band not in stats or stats[band] is None:
                 return None
-            return float(result)
+            return float(stats[band])
         except ee.EEException as exc:
             last_err = exc
             msg = str(exc).lower()
@@ -70,34 +69,40 @@ def _s5p_daily(
     start = ee.Date(day_str)
     end = start.advance(1, "day")
     col = ee.ImageCollection(collection_id).filterBounds(region).filterDate(start, end)
+    if int(col.size().getInfo()) == 0:
+        return (None, None)
     img = col.first()
     if qa_band:
         qa = img.select(qa_band)
         mask = qa.gte(qa_threshold)
         band_img = img.select(band).updateMask(mask)
         valid = mask.rename("valid")
-        valid_frac_img = valid.reduceRegion(
+        stats_valid = valid.reduceRegion(
             reducer=ee.Reducer.mean(),
             geometry=region,
             scale=7000,
             maxPixels=int(1e9),
-        ).get("valid")
-        valid_fraction = ee.Number(valid_frac_img).getInfo()
-        value = band_img.reduceRegion(
+        ).getInfo()
+        valid_fraction = (
+            float(stats_valid["valid"])
+            if stats_valid and stats_valid.get("valid") is not None
+            else None
+        )
+        stats_val = band_img.reduceRegion(
             reducer=ee.Reducer.mean(),
             geometry=region,
             scale=7000,
             maxPixels=int(1e9),
-        ).get(band)
-        val = ee.Number(value).getInfo()
-        return (float(val) if val is not None else None, float(valid_fraction) if valid_fraction is not None else None)
-    value = img.select(band).reduceRegion(
+        ).getInfo()
+        val = stats_val.get(band) if stats_val else None
+        return (float(val) if val is not None else None, valid_fraction)
+    stats_val = img.select(band).reduceRegion(
         reducer=ee.Reducer.mean(),
         geometry=region,
         scale=7000,
         maxPixels=int(1e9),
-    ).get(band)
-    val = ee.Number(value).getInfo()
+    ).getInfo()
+    val = stats_val.get(band) if stats_val else None
     return (float(val) if val is not None else None, None)
 
 
