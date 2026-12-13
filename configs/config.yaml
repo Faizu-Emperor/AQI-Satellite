@@ -102,7 +102,7 @@ satellite:
   wait_for_geotiff_tasks: false
 
 dataset:
-  require_export_status_ok: true
+  require_export_status_ok: false
   require_patch_exists: true
   min_valid_fraction: 0.5
 
