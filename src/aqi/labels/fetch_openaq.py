@@ -161,6 +161,7 @@ def fetch_labels_openaq(
     labels_cfg = cfg["labels"]
     secrets = cfg["secrets"]
     source = str(openaq_cfg.get("source", "archive")).lower()
+    api_fallback = bool(openaq_cfg.get("api_fallback", False))
     key_env = secrets.get("openaq_api_key_env_var", "OPENAQ_API_KEY")
     api_key = os.environ.get(key_env, "")
 
@@ -189,6 +190,7 @@ def fetch_labels_openaq(
         pause_sec=float(openaq_cfg.get("request_pause_sec", 0.15)),
         max_retries=int(openaq_cfg.get("max_retries", 5)),
         resume=resume,
+        hours_server_error_retries=2 if api_fallback else None,
     )
 
     locations = client.locations_in_bbox(
@@ -210,6 +212,7 @@ def fetch_labels_openaq(
         "daily_rows_accum": 0,
         "api_fallback_hour_rows": 0,
         "api_fallback_failed": 0,
+        "api_fallback_enabled": api_fallback,
     }
 
     alias_cfg: dict[str, list[str]] = openaq_cfg.get("pollutant_aliases") or {
@@ -241,6 +244,11 @@ def fetch_labels_openaq(
         locations = filter_locations_for_archive(
             locations, sensors_by_loc, pm25_aliases, range_start, range_end
         )
+    locations = sorted(locations, key=lambda loc: int(loc["id"]))
+    max_locations = openaq_cfg.get("max_locations")
+    if max_locations is not None:
+        locations = locations[: int(max_locations)]
+
     if smoke_test:
         locations = locations[:5]
 
@@ -264,25 +272,13 @@ def fetch_labels_openaq(
         stats["archive_files_404"] = counters.get("not_found", 0)
         stats["archive_files_error"] = counters.get("error", 0)
 
-    daily_cache_settings = {
-        "datetime_from": datetime_from,
-        "datetime_to": datetime_to,
-        "source": source,
-        "min_hours": min_hours,
-        "flatline_run": flatline_run,
-        "drop_negative": drop_negative,
-        "drop_flagged": drop_flagged,
-        "pm25_max": pollutant_specs["pm25"]["max_value"],
-        "no2_max": pollutant_specs["no2"]["max_value"],
-    }
-
     stations: list[dict[str, Any]] = []
     daily_frames: list[pd.DataFrame] = []
     stats["locations_daily_cache_hit"] = 0
 
     for loc in tqdm(locations, desc="OpenAQ locations", unit="loc"):
         loc_id = int(loc["id"])
-        cache_path = daily_location_cache_path(daily_cache_dir, loc_id, daily_cache_settings)
+        cache_path = daily_location_cache_path(daily_cache_dir, loc_id)
         if resume and cache_path.is_file():
             cached = load_daily_location_cache(cache_path)
             stats["locations_daily_cache_hit"] = int(stats["locations_daily_cache_hit"]) + 1
@@ -313,7 +309,7 @@ def fetch_labels_openaq(
                 hourly_parts = list((archive_parsed.get(loc_id) or {}).get(pollutant, []))
 
             missing_days = missing_archive_dates(archive_status, loc_id, date_list) if source == "archive" else []
-            if source == "api" or missing_days:
+            if api_fallback and (source == "api" or missing_days):
                 api_days = date_list if source == "api" else missing_days
                 sensor_id = int(sensor["id"])
                 try:

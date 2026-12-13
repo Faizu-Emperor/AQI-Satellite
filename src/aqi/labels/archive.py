@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from pathlib import Path
@@ -210,13 +208,8 @@ def date_list_inclusive(start: str, end: str) -> list[date]:
     return [d.date() for d in pd.date_range(start, end, freq="D")]
 
 
-def daily_location_cache_key(settings: dict[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(settings, sort_keys=True, default=str).encode()).hexdigest()[:16]
-
-
-def daily_location_cache_path(cache_dir: Path, location_id: int, settings: dict[str, Any]) -> Path:
-    suffix = daily_location_cache_key(settings)
-    return cache_dir / f"{location_id}_{suffix}.parquet"
+def daily_location_cache_path(cache_dir: Path, location_id: int) -> Path:
+    return cache_dir / f"{location_id}.parquet"
 
 
 def load_daily_location_cache(path: Path) -> pd.DataFrame | None:

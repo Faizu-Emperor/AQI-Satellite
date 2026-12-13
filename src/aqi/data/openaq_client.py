@@ -25,6 +25,7 @@ class OpenAQClient:
         pause_sec: float = 0.15,
         max_retries: int = 5,
         resume: bool = False,
+        hours_server_error_retries: int | None = None,
     ) -> None:
         if not api_key:
             raise OpenAQError(
@@ -38,6 +39,7 @@ class OpenAQClient:
         self.pause_sec = pause_sec
         self.max_retries = max_retries
         self.resume = resume
+        self.hours_server_error_retries = hours_server_error_retries
         self.session = requests.Session()
         self.session.headers.update({"X-API-Key": api_key})
 
@@ -65,10 +67,21 @@ class OpenAQClient:
         with path.open("w", encoding="utf-8") as f:
             json.dump({"meta": meta or {}, "results": results}, f)
 
-    def _request_json(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _request_json(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        server_error_retries: int | None = None,
+    ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
-        backoff_sec = [2, 4, 8, 16, 32]
-        max_attempts = 6
+        default_backoff = [2, 4, 8, 16, 32]
+        if server_error_retries is not None:
+            max_attempts = server_error_retries + 1
+            backoff_sec = default_backoff[:server_error_retries]
+        else:
+            max_attempts = 6
+            backoff_sec = default_backoff
         last_err: Exception | None = None
         for attempt in range(max_attempts):
             try:
@@ -104,6 +117,7 @@ class OpenAQClient:
         params: dict[str, Any] | None = None,
         *,
         cache_key: str | None = None,
+        server_error_retries: int | None = None,
     ) -> list[dict[str, Any]]:
         if cache_key:
             cached = self._read_cache(cache_key)
@@ -118,7 +132,7 @@ class OpenAQClient:
 
         while True:
             params["page"] = page
-            payload = self._request_json(path, params)
+            payload = self._request_json(path, params, server_error_retries=server_error_retries)
             meta_last = payload.get("meta", {})
             batch = payload.get("results") or []
             all_results.extend(batch)
@@ -161,6 +175,7 @@ class OpenAQClient:
             f"/sensors/{sensor_id}/hours",
             {"datetime_from": datetime_from, "datetime_to": datetime_to},
             cache_key=cache_key,
+            server_error_retries=self.hours_server_error_retries,
         )
 
 

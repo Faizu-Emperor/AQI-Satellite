@@ -18,4 +18,6 @@ def load_export_jobs(cfg: dict[str, Any]) -> pd.DataFrame:
     if stride > 1:
         parts = [g.iloc[::stride] for _, g in jobs.groupby("station_id", sort=False)]
         jobs = pd.concat(parts, ignore_index=True)
+    seed = int(cfg.get("project", {}).get("default_seed", 42))
+    jobs = jobs.sample(frac=1, random_state=seed).reset_index(drop=True)
     return jobs

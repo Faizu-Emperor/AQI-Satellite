@@ -56,6 +56,7 @@ def test_fetch_continues_when_one_sensor_api_fallback_fails(monkeypatch, tmp_pat
         "dates": {"start": "2025-12-01", "end": "2025-12-03"},
         "openaq": {
             "source": "api",
+            "api_fallback": True,
             "base_url": "https://api.openaq.org/v3",
             "iso": "IN",
             "pollutant_aliases": {"pm25": ["pm25"], "no2": ["no2"]},
@@ -78,3 +79,92 @@ def test_fetch_continues_when_one_sensor_api_fallback_fails(monkeypatch, tmp_pat
     assert set(stations["id"].tolist()) == {101}
     assert not labels.empty
     assert (labels["station_id"] == 101).all()
+
+
+def test_api_fallback_false_skips_hourly_api(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAQ_API_KEY", "test-key")
+    api_calls: list[int] = []
+
+    loc = {
+        "id": 101,
+        "name": "Station A",
+        "coordinates": {"latitude": 28.6, "longitude": 77.2},
+        "sensors": [{"id": 1001, "parameter": {"name": "pm25"}}],
+    }
+
+    class FakeClient:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def locations_in_bbox(self, **kwargs: object) -> list[dict]:
+            return [loc]
+
+    def fake_api_hours(client, sensor_id: int, days: list[date]) -> list[dict]:
+        api_calls.append(sensor_id)
+        return []
+
+    monkeypatch.setattr("aqi.labels.fetch_openaq.OpenAQClient", FakeClient)
+    monkeypatch.setattr("aqi.labels.fetch_openaq._api_hours_for_dates", fake_api_hours)
+    monkeypatch.setattr("aqi.labels.fetch_openaq.fetch_archive_hourly", lambda *a, **k: ({}, {}, {}))
+
+    cfg = {
+        "paths": {"labels_dir": str(tmp_path / "labels")},
+        "region": {"bbox": {"west": 76.8, "south": 28.4, "east": 77.6, "north": 28.9}},
+        "dates": {"start": "2025-12-01", "end": "2025-12-03"},
+        "openaq": {
+            "source": "archive",
+            "api_fallback": False,
+            "base_url": "https://api.openaq.org/v3",
+            "iso": "IN",
+            "pollutant_aliases": {"pm25": ["pm25"], "no2": ["no2"]},
+        },
+        "labels": {"require_min_hours": 18, "drop_negative": True, "drop_flagged_hours": True},
+        "secrets": {"openaq_api_key_env_var": "OPENAQ_API_KEY"},
+    }
+
+    fetch_labels_openaq(cfg, resume=False)
+    assert api_calls == []
+
+
+def test_max_locations_keeps_lowest_ids_first(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAQ_API_KEY", "test-key")
+
+    def make_loc(i: int) -> dict:
+        return {
+            "id": i,
+            "name": f"S{i}",
+            "coordinates": {"latitude": 28.6, "longitude": 77.2},
+            "sensors": [{"id": i * 10, "parameter": {"name": "pm25"}}],
+            "datetimeFirst": {"local": "2020-01-01"},
+            "datetimeLast": {"local": "2030-01-01"},
+        }
+
+    class FakeClient:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def locations_in_bbox(self, **kwargs: object) -> list[dict]:
+            return [make_loc(i) for i in (300, 100, 200)]
+
+    monkeypatch.setattr("aqi.labels.fetch_openaq.OpenAQClient", FakeClient)
+    monkeypatch.setattr("aqi.labels.fetch_openaq.fetch_archive_hourly", lambda *a, **k: ({}, {}, {}))
+
+    cfg = {
+        "paths": {"labels_dir": str(tmp_path / "labels")},
+        "region": {"bbox": {"west": 76.8, "south": 28.4, "east": 77.6, "north": 28.9}},
+        "dates": {"start": "2025-12-01", "end": "2025-12-03"},
+        "openaq": {
+            "source": "archive",
+            "api_fallback": False,
+            "max_locations": 2,
+            "base_url": "https://api.openaq.org/v3",
+            "iso": "IN",
+            "pollutant_aliases": {"pm25": ["pm25"], "no2": ["no2"]},
+        },
+        "labels": {"require_min_hours": 18, "drop_negative": True, "drop_flagged_hours": True},
+        "secrets": {"openaq_api_key_env_var": "OPENAQ_API_KEY"},
+    }
+
+    _, _, stats = fetch_labels_openaq(cfg, resume=False)
+    assert stats["locations_after_pm25_date_filter"] == 2
+    assert sorted((tmp_path / "labels" / "cache" / "daily").glob("*.parquet"))[0].stem == "100"

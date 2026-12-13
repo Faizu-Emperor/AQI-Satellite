@@ -50,6 +50,8 @@ secrets:
 
 openaq:
   source: archive
+  api_fallback: false
+  max_locations: null
   archive_workers: 8
   archive_cache_subdir: cache/archive
   base_url: https://api.openaq.org/v3
