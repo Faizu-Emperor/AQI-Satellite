@@ -122,14 +122,14 @@ def merge_s5p_repair_row(
 ) -> dict[str, Any]:
     """Update S5P columns and re-derive status/flags; never touch patch_path."""
     s5p_errors = s5p.get("s5p_errors") if isinstance(s5p.get("s5p_errors"), dict) else {}
-    err_parts: list[str] = []
     base_err = str(existing.get("error") or "")
-    if base_err and not base_err.startswith("s5p:"):
-        err_parts.append(base_err)
+    err_parts = [
+        p.strip()
+        for p in base_err.split(";")
+        if p.strip() and not p.strip().startswith("s5p:")
+    ]
     if s5p_errors:
         err_parts.append("s5p: " + "; ".join(f"{k}={v}" for k, v in s5p_errors.items()))
-    elif not s5p_values_missing(s5p.get("s5p_no2"), s5p.get("s5p_co"), s5p.get("s5p_aer_ai")):
-        err_parts = [p for p in err_parts if not p.startswith("s5p:")]
 
     row = dict(existing)
     row["s5p_no2"] = s5p.get("s5p_no2")

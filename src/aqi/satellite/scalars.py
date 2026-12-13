@@ -11,6 +11,7 @@ from aqi.satellite.s5p_l3 import (
     S5P_PRODUCT_SPECS,
     S5P_VALID_MASK_BAND,
     aggregate_s5p_valid_fraction,
+    finalize_s5p_daily_scalar,
     parse_mask_valid_fraction,
     parse_reduce_mean,
     resolve_data_band,
@@ -91,29 +92,34 @@ def _s5p_l3_daily(
     max_retries: int = 5,
 ) -> tuple[float | None, float | None, str | None]:
     """
-    L3 S5P daily scalar: native mask preserved; no L2 QA band.
+    L3 S5P daily scalar from all same-day scenes (collection mean), native mask kept.
     Returns (value, valid_fraction, error_message).
     """
     region = point.buffer(buffer_m)
     start = ee.Date(day_str)
     end = start.advance(1, "day")
     col = ee.ImageCollection(collection_id).filterBounds(region).filterDate(start, end)
-    if int(col.size().getInfo()) == 0:
+    n_images = int(col.size().getInfo())
+    if n_images == 0:
         return None, None, "empty collection"
-    img = col.first()
-    band_names = img.bandNames().getInfo()
+
+    band_names = ee.Image(col.first()).bandNames().getInfo()
     data_band = resolve_data_band(band_names, band)
     if data_band is None:
         return None, None, f"band {band!r} not found (have {band_names})"
 
-    band_img = img.select(data_band)
+    def _select_band(image: ee.Image) -> ee.Image:
+        return ee.Image(image).select(data_band)
+
+    daily_composite = col.map(_select_band).mean()
+    band_img = daily_composite
     mask_img = band_img.mask().rename(S5P_VALID_MASK_BAND)
     try:
         stats_mask = _reduce_region_stats(mask_img, region, scale=scale, max_retries=max_retries)
         valid_fraction = parse_mask_valid_fraction(stats_mask, S5P_VALID_MASK_BAND)
         stats_val = _reduce_region_stats(band_img, region, scale=scale, max_retries=max_retries)
         value = parse_reduce_mean(stats_val, data_band)
-        return value, valid_fraction, None
+        return finalize_s5p_daily_scalar(value, valid_fraction)
     except ee.EEException as exc:
         return None, None, str(exc)
 

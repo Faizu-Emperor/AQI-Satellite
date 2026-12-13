@@ -39,6 +39,20 @@ def parse_mask_valid_fraction(
     return float(stats[mask_band])
 
 
+def finalize_s5p_daily_scalar(
+    value: float | None,
+    valid_fraction: float | None,
+) -> tuple[float | None, float | None, str | None]:
+    """
+    After reduceRegion on the composite mask: no scalar without valid pixels in buffer.
+    """
+    if valid_fraction is None or valid_fraction <= 0.0:
+        return None, None, "no valid pixels in buffer"
+    if value is None:
+        return None, valid_fraction, "no valid pixels in buffer"
+    return value, valid_fraction, None
+
+
 def aggregate_s5p_valid_fraction(per_product: list[float | None]) -> float | None:
     valid = [v for v in per_product if v is not None]
     if not valid:
