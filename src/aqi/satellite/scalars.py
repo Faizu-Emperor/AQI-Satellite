@@ -7,6 +7,41 @@ from typing import Any
 
 import ee
 
+from aqi.satellite.s5p_l3 import (
+    S5P_PRODUCT_SPECS,
+    aggregate_s5p_valid_fraction,
+    parse_mask_valid_fraction,
+    parse_reduce_mean,
+    resolve_data_band,
+)
+
+
+def _reduce_region_stats(
+    image: ee.Image,
+    geometry: ee.Geometry,
+    *,
+    scale: int,
+    max_pixels: int = int(1e9),
+    max_retries: int = 5,
+) -> dict | None:
+    last_err: Exception | None = None
+    for attempt in range(max_retries):
+        try:
+            return image.reduceRegion(
+                reducer=ee.Reducer.mean(),
+                geometry=geometry,
+                scale=scale,
+                maxPixels=max_pixels,
+            ).getInfo()
+        except ee.EEException as exc:
+            last_err = exc
+            msg = str(exc).lower()
+            if "quota" in msg or "rate" in msg or "too many" in msg:
+                time.sleep(2 ** attempt)
+                continue
+            raise
+    raise RuntimeError(f"reduceRegion failed: {last_err}")
+
 
 def _reduce_point(
     image: ee.Image,
@@ -17,26 +52,14 @@ def _reduce_point(
     max_pixels: int = 1e9,
     max_retries: int = 5,
 ) -> float | None:
-    last_err: Exception | None = None
-    for attempt in range(max_retries):
-        try:
-            stats = image.select(band).reduceRegion(
-                reducer=ee.Reducer.mean(),
-                geometry=geometry,
-                scale=scale,
-                maxPixels=max_pixels,
-            ).getInfo()
-            if not stats or band not in stats or stats[band] is None:
-                return None
-            return float(stats[band])
-        except ee.EEException as exc:
-            last_err = exc
-            msg = str(exc).lower()
-            if "quota" in msg or "rate" in msg or "too many" in msg:
-                time.sleep(2 ** attempt)
-                continue
-            raise
-    raise RuntimeError(f"reduceRegion failed: {last_err}")
+    stats = _reduce_region_stats(
+        image.select(band),
+        geometry,
+        scale=scale,
+        max_pixels=max_pixels,
+        max_retries=max_retries,
+    )
+    return parse_reduce_mean(stats, band)
 
 
 def maiac_aod(
@@ -56,54 +79,72 @@ def maiac_aod(
     return {"aod_047": aod_047, "aod_055": aod_055}
 
 
-def _s5p_daily(
+def _s5p_l3_daily(
     collection_id: str,
     band: str,
-    qa_band: str | None,
-    qa_threshold: float,
     point: ee.Geometry,
     buffer_m: float,
     day_str: str,
-) -> tuple[float | None, float | None]:
+    *,
+    scale: int = 7000,
+    max_retries: int = 5,
+) -> tuple[float | None, float | None, str | None]:
+    """
+    L3 S5P daily scalar: native mask preserved; no L2 QA band.
+    Returns (value, valid_fraction, error_message).
+    """
     region = point.buffer(buffer_m)
     start = ee.Date(day_str)
     end = start.advance(1, "day")
     col = ee.ImageCollection(collection_id).filterBounds(region).filterDate(start, end)
     if int(col.size().getInfo()) == 0:
-        return (None, None)
+        return None, None, "empty collection"
     img = col.first()
-    if qa_band:
-        qa = img.select(qa_band)
-        mask = qa.gte(qa_threshold)
-        band_img = img.select(band).updateMask(mask)
-        valid = mask.rename("valid")
-        stats_valid = valid.reduceRegion(
-            reducer=ee.Reducer.mean(),
-            geometry=region,
-            scale=7000,
-            maxPixels=int(1e9),
-        ).getInfo()
-        valid_fraction = (
-            float(stats_valid["valid"])
-            if stats_valid and stats_valid.get("valid") is not None
-            else None
-        )
-        stats_val = band_img.reduceRegion(
-            reducer=ee.Reducer.mean(),
-            geometry=region,
-            scale=7000,
-            maxPixels=int(1e9),
-        ).getInfo()
-        val = stats_val.get(band) if stats_val else None
-        return (float(val) if val is not None else None, valid_fraction)
-    stats_val = img.select(band).reduceRegion(
-        reducer=ee.Reducer.mean(),
-        geometry=region,
-        scale=7000,
-        maxPixels=int(1e9),
-    ).getInfo()
-    val = stats_val.get(band) if stats_val else None
-    return (float(val) if val is not None else None, None)
+    band_names = img.bandNames().getInfo()
+    data_band = resolve_data_band(band_names, band)
+    if data_band is None:
+        return None, None, f"band {band!r} not found (have {band_names})"
+
+    band_img = img.select(data_band)
+    mask_img = band_img.mask().rename("_valid_mask")
+    try:
+        stats_mask = _reduce_region_stats(mask_img, region, scale=scale, max_retries=max_retries)
+        valid_fraction = parse_mask_valid_fraction(stats_mask, "_valid_mask")
+        stats_val = _reduce_region_stats(band_img, region, scale=scale, max_retries=max_retries)
+        value = parse_reduce_mean(stats_val, data_band)
+        return value, valid_fraction, None
+    except ee.EEException as exc:
+        return None, None, str(exc)
+
+
+def _fetch_s5p_product(
+    collection_id: str,
+    band: str,
+    point: ee.Geometry,
+    buffer_m: float,
+    day_str: str,
+    *,
+    max_retries: int,
+) -> tuple[float | None, float | None, str | None]:
+    last_err: str | None = None
+    for attempt in range(max_retries):
+        try:
+            return _s5p_l3_daily(
+                collection_id,
+                band,
+                point,
+                buffer_m,
+                day_str,
+                max_retries=1,
+            )
+        except ee.EEException as exc:
+            msg = str(exc).lower()
+            last_err = str(exc)
+            if "quota" in msg or "rate" in msg or "too many" in msg:
+                time.sleep(2 ** attempt)
+                continue
+            return None, None, str(exc)
+    return None, None, last_err or "S5P fetch failed after retries"
 
 
 def s5p_scalars(
@@ -113,56 +154,33 @@ def s5p_scalars(
     day_str: str,
     *,
     max_retries: int,
-) -> dict[str, float | None]:
+) -> dict[str, float | None | dict[str, str]]:
     buffer_m = buffer_km * 1000.0
-    no2_col = cfg["s5p_no2_collection"]
-    co_col = cfg["s5p_co_collection"]
-    aer_col = cfg["s5p_aer_ai_collection"]
-    qa_thr = float(cfg.get("s5p_qa_threshold", 0.75))
+    out: dict[str, float | None | dict[str, str]] = {
+        "s5p_no2": None,
+        "s5p_co": None,
+        "s5p_aer_ai": None,
+        "s5p_valid_fraction": None,
+        "s5p_errors": {},
+    }
+    errors: dict[str, str] = {}
+    valid_fracs: list[float | None] = []
 
-    last_err: Exception | None = None
-    for attempt in range(max_retries):
-        try:
-            no2, vf_no2 = _s5p_daily(
-                no2_col,
-                "tropospheric_NO2_column_number_density",
-                "qa_value",
-                qa_thr,
-                point,
-                buffer_m,
-                day_str,
-            )
-            co, _ = _s5p_daily(
-                co_col,
-                "CO_column_number_density",
-                "qa_value",
-                qa_thr,
-                point,
-                buffer_m,
-                day_str,
-            )
-            aer, _ = _s5p_daily(
-                aer_col,
-                "absorbing_aerosol_index",
-                None,
-                qa_thr,
-                point,
-                buffer_m,
-                day_str,
-            )
-            valid_fracs = [v for v in (vf_no2,) if v is not None]
-            s5p_valid_fraction = float(sum(valid_fracs) / len(valid_fracs)) if valid_fracs else None
-            return {
-                "s5p_no2": no2,
-                "s5p_co": co,
-                "s5p_aer_ai": aer,
-                "s5p_valid_fraction": s5p_valid_fraction,
-            }
-        except ee.EEException as exc:
-            last_err = exc
-            msg = str(exc).lower()
-            if "quota" in msg or "rate" in msg or "too many" in msg:
-                time.sleep(2 ** attempt)
-                continue
-            raise
-    raise RuntimeError(f"S5P scalars failed: {last_err}")
+    for result_key, cfg_key, band in S5P_PRODUCT_SPECS:
+        collection_id = cfg[cfg_key]
+        value, vf, err = _fetch_s5p_product(
+            collection_id,
+            band,
+            point,
+            buffer_m,
+            day_str,
+            max_retries=max_retries,
+        )
+        out[result_key] = value
+        valid_fracs.append(vf)
+        if err:
+            errors[result_key] = err
+
+    out["s5p_valid_fraction"] = aggregate_s5p_valid_fraction(valid_fracs)
+    out["s5p_errors"] = errors
+    return out

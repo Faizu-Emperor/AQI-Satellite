@@ -117,6 +117,10 @@ def export_station_day(
         max_retries=max_retries,
     )
     s5p = s5p_scalars(sat, point, buffer_km, str(row["date"])[:10], max_retries=max_retries)
+    s5p_errors = s5p.get("s5p_errors") or {}
+    error_note = ""
+    if isinstance(s5p_errors, dict) and s5p_errors:
+        error_note = "s5p: " + "; ".join(f"{k}={v}" for k, v in s5p_errors.items())
 
     return {
         "station_id": station_id,
@@ -131,7 +135,7 @@ def export_station_day(
         "s5p_valid_fraction": s5p["s5p_valid_fraction"],
         "cloud_fraction": cloud_fraction_val,
         "valid_fraction": valid_fraction,
-        "error": "",
+        "error": error_note[:500],
     }
 
 

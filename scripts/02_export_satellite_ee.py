@@ -86,6 +86,7 @@ def main() -> None:
     print(f"Requested station-days: {summary['requested']}")
     print(f"Exported ok: {summary['ok']}  failed: {summary['failed']}")
     print(f"Success rate: {summary['success_rate']:.1%} (target ≥95% on full run)")
+    print(f"Ok count: {summary['ok']} / {summary['requested']}")
     print(f"Manifest: {manifest_path}")
     print(f"Repo copy: {Path(paths['features_dir']) / 'export_manifest.csv'}")
     if summary["meets_95pct"]:

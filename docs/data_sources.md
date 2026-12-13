@@ -21,7 +21,7 @@ Record the download date and config date range in `outputs/figures/stage1_fetch_
 |---|---|---|
 | Sentinel-2 L2A | `satellite.sentinel2_collection` | Cloud-masked (QA60+SCL when QA60 present, else SCL-only) ±3-day median patch, bands B4,B3,B2 (+B8,B11) |
 | MODIS MAIAC | `satellite.modis_maiac_collection` | `Optical_Depth_047`, `Optical_Depth_055` (5 km buffer mean) |
-| Sentinel-5P OFFL L3 | `s5p_*_collection` | NO2, CO, absorbing aerosol index + QA-based valid fraction |
+| Sentinel-5P OFFL L3 | `s5p_*_collection` | NO2, CO, absorbing aerosol index; valid fraction from native L3 mask (no qa_value) |
 
 Patches: `{drive_root}/patches/{station_id}/{date}.npy`. Manifest: `export_manifest.csv` on Drive + `data/features/` copy.
 
